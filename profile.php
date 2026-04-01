@@ -1,0 +1,562 @@
+<?php
+require_once 'config/database.php';
+if(!isLoggedIn()) { redirect(SITE_URL . '/login.php?redirect=' . urlencode($_SERVER['REQUEST_URI'])); }
+
+// Define $uid_p BEFORE header.php so it's available everywhere
+$uid_p = (int)$_SESSION['user_id'];
+$page_title = 'My Profile';
+
+$conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS cover_image VARCHAR(255) DEFAULT NULL");
+$conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(20) DEFAULT NULL");
+$conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified TINYINT(1) DEFAULT 0");
+$user = $conn->query("SELECT * FROM users WHERE id=$uid_p")->fetch_assoc();
+
+// Decode any HTML entities previously stored by old sanitize() double-encoding
+if ($user) {
+    foreach (['name', 'bio'] as $f) {
+        if (isset($user[$f])) {
+            $user[$f] = html_entity_decode($user[$f], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+    }
+}
+
+$success = '';
+$error = '';
+
+// ── ALL POST PROCESSING BEFORE header.php (so redirect() can still send headers) ──
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!verifyCsrf($_POST['csrf_token'] ?? '')) {
+        $error = 'Security token mismatch.';
+    } elseif ($_POST['action'] === 'update_profile') {
+        $name  = sanitize($conn, $_POST['name'] ?? '');
+        $bio   = sanitize($conn, $_POST['bio'] ?? '');
+        $phone = sanitize($conn, preg_replace('/[^0-9+\-\s()]/', '', $_POST['phone'] ?? ''));
+        if (strlen($name) < 2) { $error = 'Name too short.'; }
+        elseif ($phone === '') { $error = 'Mobile number is required.'; }
+        elseif (strlen(preg_replace('/\D/', '', $phone)) < 7) { $error = 'Please enter a valid mobile number.'; }
+        else {
+            // Uniqueness check — phone must not belong to another account
+            $safe_phone_chk = $conn->real_escape_string($phone);
+            $digits_chk = preg_replace('/\D/', '', $phone);
+            $ten_chk = strlen($digits_chk) >= 10 ? substr($digits_chk, -10) : $digits_chk;
+            $dup = $conn->query("SELECT id FROM users WHERE id != $uid_p AND phone IS NOT NULL AND phone != '' AND RIGHT(REGEXP_REPLACE(phone,'[^0-9]',''), 10) = '$ten_chk' LIMIT 1")->fetch_assoc();
+            if ($dup) { $error = 'This mobile number is already linked to another account. Please use a different number.'; }
+        }
+        if (!$error) {
+            // Handle image upload
+            $img_sql = '';
+            if (isset($_FILES['profile_image']) && $_FILES['profile_image']['size'] > 0) {
+                $allowed = ['image/jpeg','image/png','image/gif','image/webp'];
+                if (!in_array($_FILES['profile_image']['type'], $allowed)) {
+                    $error = 'Invalid image type.';
+                } elseif ($_FILES['profile_image']['size'] > 2*1024*1024) {
+                    $error = 'Image must be under 2MB.';
+                } else {
+                    $ext = pathinfo($_FILES['profile_image']['name'], PATHINFO_EXTENSION);
+                    $fname = 'avatar_' . $uid_p . '_' . time() . '.' . $ext;
+                    if (move_uploaded_file($_FILES['profile_image']['tmp_name'], UPLOADS_DIR . $fname)) {
+                        $img_sql = ", profile_image='$fname'";
+                    }
+                }
+            }
+            // Handle cover image upload
+            $cover_sql = '';
+            if (isset($_FILES['cover_image']) && $_FILES['cover_image']['size'] > 0) {
+                $allowed_c = ['image/jpeg','image/png','image/webp'];
+                if (!in_array($_FILES['cover_image']['type'], $allowed_c)) {
+                    $error = 'Invalid cover image type. Use JPG, PNG or WebP.';
+                } elseif ($_FILES['cover_image']['size'] > 4*1024*1024) {
+                    $error = 'Cover image must be under 4MB.';
+                } else {
+                    $ext_c = pathinfo($_FILES['cover_image']['name'], PATHINFO_EXTENSION);
+                    $fname_c = 'cover_' . $uid_p . '_' . time() . '.' . $ext_c;
+                    if (move_uploaded_file($_FILES['cover_image']['tmp_name'], UPLOADS_DIR . $fname_c)) {
+                        $cover_sql = ", cover_image='$fname_c'";
+                    }
+                }
+            }
+            if (!$error) {
+                // Detect if phone number has changed
+                $current_ten = preg_replace('/\D/', '', $user['phone'] ?? '');
+                $current_ten = strlen($current_ten) >= 10 ? substr($current_ten, -10) : $current_ten;
+                $new_ten     = preg_replace('/\D/', '', $phone);
+                $new_ten     = strlen($new_ten) >= 10 ? substr($new_ten, -10) : $new_ten;
+                $phone_changed = ($new_ten !== $current_ten);
+                $safe_new_phone = $conn->real_escape_string($phone);
+
+                if ($phone_changed) {
+                    // Save all profile fields + mark phone unverified
+                    $conn->query("UPDATE users SET name='$name', bio='$bio', phone='$safe_new_phone', phone_verified=0 $img_sql $cover_sql WHERE id=$uid_p");
+                    $_SESSION['name'] = $name;
+                    // Generate OTP and redirect to verify-phone
+                    require_once __DIR__ . '/includes/sms.php';
+                    $digits_new = preg_replace('/\D/', '', $phone);
+                    $ten_new    = strlen($digits_new) >= 10 ? substr($digits_new, -10) : $digits_new;
+                    $safe_otp_p = $conn->real_escape_string($ten_new);
+                    $otp_new    = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                    $exp_new    = date('Y-m-d H:i:s', strtotime('+10 minutes'));
+                    $conn->query("UPDATE password_reset_otp SET used=1 WHERE phone='$safe_otp_p'");
+                    $conn->query("INSERT INTO password_reset_otp (phone, otp, expires_at) VALUES ('$safe_otp_p','$otp_new','$exp_new')");
+                    $sms_result = smsSendOtp($conn, $phone, $otp_new, siteName());
+                    $masked = str_repeat('*', max(0, strlen($ten_new) - 4)) . substr($ten_new, -4);
+                    $_SESSION['vp_phone']  = $ten_new;
+                    $_SESSION['vp_raw']    = $phone;
+                    $_SESSION['vp_masked'] = $masked;
+                    $_SESSION['vp_step']   = 'verify';
+                    $_SESSION['vp_from']   = 'profile';
+                    if (!$sms_result['ok']) {
+                        $_SESSION['vp_demo_otp']  = $otp_new;
+                        $_SESSION['vp_sms_error'] = strip_tags($sms_result['error'] ?? 'SMS could not be sent.');
+                    }
+                    redirect(SITE_URL . '/verify-phone.php');
+                } else {
+                    // Phone unchanged — save normally
+                    $conn->query("UPDATE users SET name='$name', bio='$bio', phone='$safe_new_phone'$img_sql$cover_sql WHERE id=$uid_p");
+                    $_SESSION['name'] = $name;
+                    $success = 'Profile updated successfully!';
+                    $user = $conn->query("SELECT * FROM users WHERE id=$uid_p")->fetch_assoc();
+                }
+            }
+        }
+    } elseif ($_POST['action'] === 'change_password') {
+        $current  = $_POST['current_password'] ?? '';
+        $new_pass = $_POST['new_password'] ?? '';
+        $confirm  = $_POST['confirm_password'] ?? '';
+        if (!password_verify($current, $user['password'])) {
+            $error = 'Current password is incorrect.';
+        } elseif (strlen($new_pass) < 8) {
+            $error = 'New password must be at least 8 characters.';
+        } elseif ($new_pass !== $confirm) {
+            $error = 'Passwords do not match.';
+        } else {
+            $hashed = password_hash($new_pass, PASSWORD_BCRYPT);
+            $conn->query("UPDATE users SET password='$hashed' WHERE id=$uid_p");
+            $success = 'Password changed successfully!';
+        }
+    }
+}
+
+// ── NOW safe to output HTML ───────────────────────────────────────────────────
+require_once 'includes/header.php';
+?>
+<style>
+.profile-3col {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.6fr;
+  gap: 28px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .profile-3col { grid-template-columns: 1fr 1fr; }
+  .profile-3col > div:last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .profile-3col { grid-template-columns: 1fr; }
+  .profile-3col > div:last-child { grid-column: auto; }
+}
+/* Card titles consistent */
+.profile-3col h2 { font-family: var(--font-head); }
+/* Scrollbar style for saved posts */
+.saved-scroll::-webkit-scrollbar { width: 4px; }
+.saved-scroll::-webkit-scrollbar-track { background: transparent; }
+.saved-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+</style>
+<?php
+$saved_posts_q = $conn->query("
+  SELECT p.*, c.name as cat_name, c.slug as cat_slug
+  FROM saved_posts sp
+  INNER JOIN posts p ON sp.post_id=p.id
+  LEFT JOIN categories c ON p.category_id=c.id
+  WHERE sp.user_id=$uid_p
+  ORDER BY sp.saved_at DESC LIMIT 100
+");
+$saved_posts = [];
+while ($r = $saved_posts_q->fetch_assoc()) $saved_posts[] = $r;
+
+// Only count comments/saves where the post still exists
+$comment_count = $conn->query("SELECT COUNT(*) as c FROM comments cm INNER JOIN posts p ON cm.post_id=p.id WHERE cm.user_id=$uid_p")->fetch_assoc()['c'];
+$saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JOIN posts p ON sp.post_id=p.id WHERE sp.user_id=$uid_p")->fetch_assoc()['c'];
+
+?>
+
+<div class="profile-header">
+  <div class="container">
+    <?php if($success): ?><div class="flash flash-success" style="margin-bottom:20px"><?= $success ?></div><?php endif; ?>
+    <?php if($error): ?><div class="flash flash-error" style="margin-bottom:20px"><?= $error ?></div><?php endif; ?>
+    <div class="profile-header-inner">
+      <div class="profile-avatar-lg">
+        <?php if($user['profile_image']): ?>
+        <img src="<?= UPLOADS_URL . $user['profile_image'] ?>" alt="" style="width:100%;height:100%;object-fit:cover" />
+        <?php else: ?>
+        <?= strtoupper(substr($user['name'], 0, 1)) ?>
+        <?php endif; ?>
+      </div>
+      <div>
+        <h1 class="profile-name"><?= htmlspecialchars($user['name']) ?></h1>
+        <span class="profile-role"><?= ucfirst($user['role']) ?></span>
+        <?php if($user['bio']): ?><p class="profile-bio"><?= nl2br(htmlspecialchars($user['bio'])) ?></p><?php endif; ?>
+        <?php if($user['role'] === 'subscriber'):
+          $profile_uid = (int)$uid_p;
+          $conn->query("CREATE TABLE IF NOT EXISTS creator_applications (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, display_name VARCHAR(120), tagline VARCHAR(200), topics TEXT, why_create TEXT, writing_sample TEXT, social_instagram VARCHAR(120), social_twitter VARCHAR(120), social_website VARCHAR(255), status ENUM('pending','approved','rejected') DEFAULT 'pending', admin_note TEXT, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP, reviewed_at DATETIME, UNIQUE KEY unique_user (user_id))");
+          $app_status = $conn->query("SELECT status FROM creator_applications WHERE user_id=$profile_uid")->fetch_assoc();
+          if ($app_status && $app_status['status'] === 'rejected') {
+              $conn->query("DELETE FROM creator_applications WHERE user_id=$profile_uid");
+              $app_status = null;
+          }
+        ?>
+        <div style="margin:12px 0 4px">
+          <?php if (!$app_status): ?>
+          <a href="<?= SITE_URL ?>/become-creator.php"
+             style="display:inline-flex;align-items:center;gap:8px;background:linear-gradient(135deg,#2d4a2d,#4a7a4a);color:#fff;padding:8px 20px;border-radius:100px;font-size:0.85rem;font-weight:600;text-decoration:none;transition:transform .2s,box-shadow .2s"
+             onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 6px 20px rgba(45,74,45,0.35)'"
+             onmouseout="this.style.transform='';this.style.boxShadow=''">
+            ✦ Become a Creator
+          </a>
+          <?php elseif($app_status['status'] === 'pending'): ?>
+          <span style="background:#fff8e1;color:#b45309;padding:6px 16px;border-radius:100px;font-size:0.82rem;font-weight:600">⏳ Application Under Review</span>
+          <?php endif; ?>
+        </div>
+        <?php endif; ?>
+        <div class="profile-stats">
+          <div><div class="profile-stat-num"><?= $saved_count ?></div><div class="profile-stat-lbl">Saved Posts</div></div>
+          <div><div class="profile-stat-num"><?= $comment_count ?></div><div class="profile-stat-lbl">Comments</div></div>
+          <div><div class="profile-stat-num"><?= date('M Y', strtotime($user['created_at'])) ?></div><div class="profile-stat-lbl">Joined</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<section class="section">
+  <div class="container">
+    <div class="profile-3col">
+
+      <!-- ── Col 1: Edit Profile ── -->
+      <div>
+        <div style="background:var(--white);border-radius:var(--radius-md);padding:32px;border:1px solid var(--border)">
+          <h2 style="font-size:1.3rem;margin-bottom:24px">Edit Profile</h2>
+          <form method="POST" enctype="multipart/form-data">
+            <input type="hidden" name="action" value="update_profile">
+            <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
+            <div class="form-group">
+              <label class="form-label">Profile Photo</label>
+              <input type="file" name="profile_image" class="form-input" accept="image/*" />
+              <div style="font-size:0.8rem;color:var(--ink-muted);margin-top:4px">JPG, PNG, GIF up to 2MB</div>
+            </div>
+            <div class="form-group" id="cover">
+              <label class="form-label">Profile Cover Image</label>
+              <?php if(!empty($user['cover_image'])): ?>
+              <div style="margin-bottom:10px;border-radius:10px;overflow:hidden;height:100px;position:relative">
+                <img src="<?= UPLOADS_URL . $user['cover_image'] ?>" style="width:100%;height:100%;object-fit:cover">
+                <span style="position:absolute;bottom:6px;right:8px;background:rgba(0,0,0,0.5);color:#fff;font-size:0.72rem;padding:2px 10px;border-radius:100px">Current cover</span>
+              </div>
+              <?php endif; ?>
+              <input type="file" name="cover_image" class="form-input" accept="image/jpeg,image/png,image/webp" />
+              <div style="font-size:0.8rem;color:var(--ink-muted);margin-top:4px">JPG, PNG, WebP up to 4MB. Recommended: 1200×300px</div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Full Name</label>
+              <input type="text" name="name" class="form-input" value="<?= htmlspecialchars($user['name']) ?>" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Email</label>
+              <input type="email" class="form-input" value="<?= htmlspecialchars($user['email']) ?>" disabled style="background:var(--cream)" />
+              <div style="font-size:0.8rem;color:var(--ink-muted);margin-top:4px">Email cannot be changed</div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Mobile Number <span style="color:#e53935;font-size:0.85rem">*</span></label>
+              <?php
+                $stored_phone = $user['phone'] ?? '';
+                $profile_dial_code = '+91'; $profile_dial_flag = '🇮🇳'; $profile_local = '';
+                if ($stored_phone !== '') {
+                  $known_codes = ['+971'=>['🇦🇪','AE'],'+966'=>['🇸🇦','SA'],'+880'=>['🇧🇩','BD'],'+977'=>['🇳🇵','NP'],'+960'=>['🇲🇻','MV'],'+961'=>['🇱🇧','LB'],'+962'=>['🇯🇴','JO'],'+963'=>['🇸🇾','SY'],'+964'=>['🇮🇶','IQ'],'+965'=>['🇰🇼','KW'],'+968'=>['🇴🇲','OM'],'+972'=>['🇮🇱','IL'],'+973'=>['🇧🇭','BH'],'+974'=>['🇶🇦','QA'],'+92'=>['🇵🇰','PK'],'+91'=>['🇮🇳','IN'],'+90'=>['🇹🇷','TR'],'+86'=>['🇨🇳','CN'],'+84'=>['🇻🇳','VN'],'+82'=>['🇰🇷','KR'],'+81'=>['🇯🇵','JP'],'+66'=>['🇹🇭','TH'],'+65'=>['🇸🇬','SG'],'+63'=>['🇵🇭','PH'],'+62'=>['🇮🇩','ID'],'+61'=>['🇦🇺','AU'],'+60'=>['🇲🇾','MY'],'+55'=>['🇧🇷','BR'],'+54'=>['🇦🇷','AR'],'+52'=>['🇲🇽','MX'],'+49'=>['🇩🇪','DE'],'+48'=>['🇵🇱','PL'],'+47'=>['🇳🇴','NO'],'+46'=>['🇸🇪','SE'],'+45'=>['🇩🇰','DK'],'+44'=>['🇬🇧','GB'],'+43'=>['🇦🇹','AT'],'+41'=>['🇨🇭','CH'],'+40'=>['🇷🇴','RO'],'+39'=>['🇮🇹','IT'],'+36'=>['🇭🇺','HU'],'+34'=>['🇪🇸','ES'],'+33'=>['🇫🇷','FR'],'+32'=>['🇧🇪','BE'],'+31'=>['🇳🇱','NL'],'+30'=>['🇬🇷','GR'],'+27'=>['🇿🇦','ZA'],'+20'=>['🇪🇬','EG'],'+7'=>['🇷🇺','RU'],'+1'=>['🇺🇸','US']];
+                  foreach ($known_codes as $code => $info) {
+                    if (strpos($stored_phone, $code) === 0) {
+                      $profile_dial_code = $code; $profile_dial_flag = $info[0];
+                      $profile_local = substr($stored_phone, strlen($code)); break;
+                    }
+                  }
+                  if ($profile_local === '') $profile_local = $stored_phone;
+                }
+              ?>
+              <div class="phone-cc-wrap" id="phoneCCWrap">
+                <div class="cc-selector" id="ccSelector">
+                  <button type="button" class="cc-trigger" id="ccTrigger" onclick="toggleCCPanel()">
+                    <span class="cc-flag-display" id="ccFlagDisplay"><?= $profile_dial_flag ?></span>
+                    <span class="cc-code-display" id="ccCodeDisplay"><?= $profile_dial_code ?></span>
+                    <i class="fa-solid fa-chevron-down cc-arrow" id="ccArrow"></i>
+                  </button>
+                  <div class="cc-panel" id="ccPanel">
+                    <div class="cc-search-wrap">
+                      <i class="fa-solid fa-magnifying-glass"></i>
+                      <input type="text" class="cc-search-input" id="ccSearchInput" placeholder="Search country or code…" oninput="filterCCList(this.value)" autocomplete="off">
+                    </div>
+                    <ul class="cc-country-list" id="ccCountryList"></ul>
+                  </div>
+                </div>
+                <input type="hidden" id="ccDialCode" value="<?= $profile_dial_code ?>">
+                <input type="tel" class="form-input cc-number-input" id="ccNumberInput"
+                  placeholder="98765 43210"
+                  value="<?= htmlspecialchars($profile_local) ?>"
+                  inputmode="numeric" autocomplete="tel-national">
+                <input type="hidden" name="phone" id="ccPhoneFull">
+              </div>
+              <div style="font-size:0.8rem;color:var(--ink-muted);margin-top:6px">
+                Required for SMS OTP password reset.
+                <?php if (!empty($user['phone_verified'])): ?>
+                <span style="color:var(--pistachio-dark);font-weight:600">✓ Verified</span>
+                <?php else: ?>
+                <span style="color:#e65100;font-weight:600">⚠ Not verified — <a href="<?= SITE_URL ?>/verify-phone.php" style="color:#e65100">Verify now</a></span>
+                <?php endif; ?>
+                — Changing your number will require re-verification via OTP.
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Bio</label>
+              <textarea name="bio" class="form-textarea" rows="4" placeholder="Tell readers about yourself..."><?= htmlspecialchars($user['bio'] ?? '') ?></textarea>
+            </div>
+            <button type="submit" class="btn btn-primary" style="width:100%">Save Changes</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- ── Col 2: Change Password ── -->
+      <div>
+        <div style="background:var(--white);border-radius:var(--radius-md);padding:32px;border:1px solid var(--border)">
+          <h2 style="font-size:1.3rem;margin-bottom:24px">Change Password</h2>
+          <form method="POST">
+            <input type="hidden" name="action" value="change_password">
+            <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
+            <div class="form-group">
+              <label class="form-label">Current Password</label>
+              <input type="password" name="current_password" class="form-input" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">New Password</label>
+              <input type="password" name="new_password" class="form-input" required placeholder="Min. 8 chars" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Confirm New Password</label>
+              <input type="password" name="confirm_password" class="form-input" required />
+            </div>
+            <button type="submit" class="btn btn-secondary" style="width:100%">Update Password</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- ── Col 3: Saved Posts + Settings ── -->
+      <div>
+
+        <!-- Saved Posts -->
+        <div style="background:var(--white);border-radius:var(--radius-md);padding:32px;border:1px solid var(--border);margin-bottom:24px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px">
+            <h2 style="font-size:1.3rem;margin:0">🔖 Saved Posts</h2>
+            <span style="background:var(--cream);color:var(--ink-muted);font-size:0.8rem;font-weight:600;padding:4px 12px;border-radius:100px;border:1px solid var(--border)"><?= $saved_count ?> posts</span>
+          </div>
+          <?php if (!empty($saved_posts)): ?>
+          <div class="saved-scroll" style="display:flex;flex-direction:column;gap:14px;max-height:520px;overflow-y:auto;padding-right:4px">
+            <?php foreach ($saved_posts as $sp): ?>
+            <a href="<?= SITE_URL ?>/post.php?slug=<?= $sp['slug'] ?>" style="display:flex;gap:14px;align-items:flex-start;padding:14px;border-radius:12px;border:1px solid var(--border);background:var(--cream);text-decoration:none;transition:box-shadow .18s,transform .12s" onmouseover="this.style.boxShadow='0 4px 16px rgba(0,0,0,.08)';this.style.transform='translateY(-1px)'" onmouseout="this.style.boxShadow='none';this.style.transform='none'">
+              <div style="width:72px;height:56px;border-radius:8px;background:var(--pistachio-pale,#eaf4e5);flex-shrink:0;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:1.4rem">
+                <?php if ($sp['featured_image']): ?>
+                <img src="<?= UPLOADS_URL . $sp['featured_image'] ?>" style="width:100%;height:100%;object-fit:cover">
+                <?php else: ?>📄<?php endif; ?>
+              </div>
+              <div style="flex:1;min-width:0">
+                <?php if ($sp['cat_name']): ?>
+                <div style="font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#87ae73;margin-bottom:4px"><?= htmlspecialchars($sp['cat_name']) ?></div>
+                <?php endif; ?>
+                <div style="font-size:0.88rem;font-weight:600;color:var(--ink);line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical"><?= htmlspecialchars($sp['title']) ?></div>
+                <div style="font-size:0.75rem;color:var(--ink-muted);margin-top:5px"><?= readingTime($sp['content']) ?></div>
+              </div>
+            </a>
+            <?php endforeach; ?>
+          </div>
+          <?php else: ?>
+          <div style="text-align:center;padding:40px 20px;background:var(--cream);border-radius:12px;border:1px dashed var(--border)">
+            <div style="font-size:2.5rem;margin-bottom:12px">🔖</div>
+            <div style="font-weight:600;color:var(--ink);margin-bottom:6px">No saved posts yet</div>
+            <div style="font-size:0.85rem;color:var(--ink-muted);margin-bottom:16px">Save articles to read them later.</div>
+            <a href="<?= SITE_URL ?>/blog.php" class="btn btn-primary btn-sm">Browse Articles</a>
+          </div>
+          <?php endif; ?>
+        </div>
+
+        <!-- Appearance — only for subscribers -->
+        <?php if ($user['role'] === 'subscriber'): ?>
+        <div style="background:var(--white);border-radius:var(--radius-md);padding:28px;border:1px solid var(--border);margin-bottom:24px">
+          <h2 style="font-size:1.1rem;margin-bottom:20px">🎨 Appearance</h2>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;background:var(--cream);border-radius:10px;border:1px solid var(--border)">
+            <div>
+              <div style="font-weight:600;font-size:0.92rem;color:var(--ink);margin-bottom:2px">Dark Mode</div>
+              <div style="font-size:0.8rem;color:var(--ink-muted)">Switch between light and dark theme</div>
+            </div>
+            <button class="dark-mode-toggle" id="profileDarkToggle" aria-label="Toggle dark mode" aria-pressed="false" style="margin:0;flex-shrink:0">
+              <div class="dm-track"><span class="dm-sun">☀️</span><span class="dm-moon">🌙</span></div>
+              <span class="dm-knob"></span>
+            </button>
+          </div>
+        </div>
+        <?php endif; ?>
+
+        <!-- Danger Zone -->
+        <div style="background:var(--white);border-radius:var(--radius-md);padding:28px;border:1.5px solid #fecaca">
+          <h3 style="font-size:1rem;color:#c62828;margin-bottom:8px">⚠️ Danger Zone</h3>
+          <p style="font-size:0.85rem;color:var(--ink-muted);margin-bottom:16px">Once you logout, you'll need to sign in again to access your account.</p>
+          <a href="<?= SITE_URL ?>/logout.php" class="btn btn-danger btn-sm"><i class="fa-solid fa-sign-out-alt"></i> Logout</a>
+        </div>
+
+      </div><!-- end col 3 -->
+
+    </div><!-- end 3col grid -->
+  </div>
+</section>
+
+<?php require_once 'includes/footer.php'; ?>
+<style>
+.phone-cc-wrap{display:flex;gap:0;align-items:stretch;border:1.5px solid var(--border-dark,#d1d5db);border-radius:10px;overflow:visible;background:var(--white,#fff);transition:border-color .15s,box-shadow .15s;position:relative}
+.phone-cc-wrap:focus-within{border-color:var(--pistachio,#87ae73);box-shadow:0 0 0 3px rgba(135,174,115,.18)}
+.cc-selector{position:relative;flex-shrink:0}
+.cc-trigger{display:flex;align-items:center;gap:6px;padding:0 10px 0 12px;height:100%;background:var(--cream,#f8f7f4);border:none;border-right:1.5px solid var(--border-dark,#d1d5db);border-radius:8px 0 0 8px;cursor:pointer;font-size:.88rem;font-weight:600;color:var(--ink,#1a1a1a);min-width:82px;white-space:nowrap;transition:background .15s}
+.cc-trigger:hover{background:var(--pistachio-pale,#eaf4e5)}
+.cc-flag-display{font-size:1.15rem;line-height:1}
+.cc-code-display{font-size:.82rem;font-weight:700;color:var(--ink,#1a1a1a);letter-spacing:.01em}
+.cc-arrow{font-size:.65rem;color:var(--ink-muted,#6b7280);transition:transform .2s;margin-left:2px}
+.cc-arrow.open{transform:rotate(180deg)}
+.cc-panel{display:none;position:absolute;top:calc(100% + 6px);left:0;width:270px;background:var(--white,#fff);border:1.5px solid var(--border-dark,#d1d5db);border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.12);z-index:9999;overflow:hidden}
+.cc-panel.open{display:block}
+.cc-search-wrap{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border,#e5e7eb)}
+.cc-search-wrap i{color:var(--ink-muted);font-size:.82rem;flex-shrink:0}
+.cc-search-input{border:none;outline:none;font-size:.85rem;color:var(--ink,#1a1a1a);background:transparent;width:100%;font-family:inherit}
+.cc-country-list{list-style:none;margin:0;padding:4px 0;max-height:220px;overflow-y:auto}
+.cc-country-list li{display:flex;align-items:center;gap:9px;padding:8px 14px;cursor:pointer;font-size:.84rem;color:var(--ink,#1a1a1a);transition:background .1s}
+.cc-country-list li:hover,.cc-country-list li.selected{background:var(--pistachio-pale,#eaf4e5)}
+.cc-country-list li .li-flag{font-size:1.1rem;width:22px;text-align:center;flex-shrink:0}
+.cc-country-list li .li-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc-country-list li .li-code{font-size:.78rem;font-weight:700;color:var(--pistachio-dark,#4a7c59);flex-shrink:0}
+.cc-country-list li.cc-divider{border-top:1px solid var(--border,#e5e7eb);margin-top:4px;padding-top:4px;pointer-events:none;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-faint,#9ca3af);background:transparent!important}
+.cc-number-input{border:none!important;outline:none!important;box-shadow:none!important;border-radius:0 8px 8px 0!important;flex:1;min-width:0;background:transparent!important}
+.cc-country-list::-webkit-scrollbar{width:4px}
+.cc-country-list::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px}
+[data-theme="dark"] .cc-trigger{background:#2a2a2a;border-right-color:#3a3a3a}
+[data-theme="dark"] .cc-panel{background:#1e1e1e;border-color:#3a3a3a}
+[data-theme="dark"] .cc-country-list li:hover,[data-theme="dark"] .cc-country-list li.selected{background:#2d3d2d}
+</style>
+<script>
+(function(){
+const COUNTRIES = [
+  {f:'🇮🇳',n:'India',c:'+91',top:true},{f:'🇺🇸',n:'United States',c:'+1',top:true},
+  {f:'🇬🇧',n:'United Kingdom',c:'+44',top:true},{f:'🇦🇪',n:'UAE',c:'+971',top:true},
+  {f:'🇸🇦',n:'Saudi Arabia',c:'+966',top:true},{f:'🇵🇰',n:'Pakistan',c:'+92',top:true},
+  {f:'🇧🇩',n:'Bangladesh',c:'+880',top:true},{f:'🇨🇦',n:'Canada',c:'+1',top:true},
+  {f:'🇦🇺',n:'Australia',c:'+61',top:true},{f:'🇸🇬',n:'Singapore',c:'+65',top:true},
+  {f:'🇦🇫',n:'Afghanistan',c:'+93'},{f:'🇦🇱',n:'Albania',c:'+355'},{f:'🇩🇿',n:'Algeria',c:'+213'},
+  {f:'🇦🇷',n:'Argentina',c:'+54'},{f:'🇦🇲',n:'Armenia',c:'+374'},{f:'🇦🇹',n:'Austria',c:'+43'},
+  {f:'🇦🇿',n:'Azerbaijan',c:'+994'},{f:'🇧🇭',n:'Bahrain',c:'+973'},{f:'🇧🇾',n:'Belarus',c:'+375'},
+  {f:'🇧🇪',n:'Belgium',c:'+32'},{f:'🇧🇹',n:'Bhutan',c:'+975'},{f:'🇧🇦',n:'Bosnia',c:'+387'},
+  {f:'🇧🇷',n:'Brazil',c:'+55'},{f:'🇧🇬',n:'Bulgaria',c:'+359'},{f:'🇨🇱',n:'Chile',c:'+56'},
+  {f:'🇨🇳',n:'China',c:'+86'},{f:'🇨🇴',n:'Colombia',c:'+57'},{f:'🇭🇷',n:'Croatia',c:'+385'},
+  {f:'🇨🇺',n:'Cuba',c:'+53'},{f:'🇨🇾',n:'Cyprus',c:'+357'},{f:'🇨🇿',n:'Czech Republic',c:'+420'},
+  {f:'🇩🇰',n:'Denmark',c:'+45'},{f:'🇪🇬',n:'Egypt',c:'+20'},{f:'🇪🇪',n:'Estonia',c:'+372'},
+  {f:'🇫🇮',n:'Finland',c:'+358'},{f:'🇫🇷',n:'France',c:'+33'},{f:'🇬🇪',n:'Georgia',c:'+995'},
+  {f:'🇩🇪',n:'Germany',c:'+49'},{f:'🇬🇭',n:'Ghana',c:'+233'},{f:'🇬🇷',n:'Greece',c:'+30'},
+  {f:'🇭🇰',n:'Hong Kong',c:'+852'},{f:'🇭🇺',n:'Hungary',c:'+36'},{f:'🇮🇸',n:'Iceland',c:'+354'},
+  {f:'🇮🇩',n:'Indonesia',c:'+62'},{f:'🇮🇷',n:'Iran',c:'+98'},{f:'🇮🇶',n:'Iraq',c:'+964'},
+  {f:'🇮🇪',n:'Ireland',c:'+353'},{f:'🇮🇱',n:'Israel',c:'+972'},{f:'🇮🇹',n:'Italy',c:'+39'},
+  {f:'🇯🇵',n:'Japan',c:'+81'},{f:'🇯🇴',n:'Jordan',c:'+962'},{f:'🇰🇿',n:'Kazakhstan',c:'+7'},
+  {f:'🇰🇪',n:'Kenya',c:'+254'},{f:'🇰🇼',n:'Kuwait',c:'+965'},{f:'🇱🇧',n:'Lebanon',c:'+961'},
+  {f:'🇲🇾',n:'Malaysia',c:'+60'},{f:'🇲🇻',n:'Maldives',c:'+960'},{f:'🇲🇦',n:'Morocco',c:'+212'},
+  {f:'🇲🇽',n:'Mexico',c:'+52'},{f:'🇲🇳',n:'Mongolia',c:'+976'},{f:'🇲🇲',n:'Myanmar',c:'+95'},
+  {f:'🇳🇵',n:'Nepal',c:'+977'},{f:'🇳🇱',n:'Netherlands',c:'+31'},{f:'🇳🇿',n:'New Zealand',c:'+64'},
+  {f:'🇳🇬',n:'Nigeria',c:'+234'},{f:'🇳🇴',n:'Norway',c:'+47'},{f:'🇴🇲',n:'Oman',c:'+968'},
+  {f:'🇵🇭',n:'Philippines',c:'+63'},{f:'🇵🇱',n:'Poland',c:'+48'},{f:'🇵🇹',n:'Portugal',c:'+351'},
+  {f:'🇶🇦',n:'Qatar',c:'+974'},{f:'🇷🇴',n:'Romania',c:'+40'},{f:'🇷🇺',n:'Russia',c:'+7'},
+  {f:'🇷🇸',n:'Serbia',c:'+381'},{f:'🇸🇰',n:'Slovakia',c:'+421'},{f:'🇸🇮',n:'Slovenia',c:'+386'},
+  {f:'🇿🇦',n:'South Africa',c:'+27'},{f:'🇰🇷',n:'South Korea',c:'+82'},{f:'🇪🇸',n:'Spain',c:'+34'},
+  {f:'🇱🇰',n:'Sri Lanka',c:'+94'},{f:'🇸🇩',n:'Sudan',c:'+249'},{f:'🇸🇪',n:'Sweden',c:'+46'},
+  {f:'🇨🇭',n:'Switzerland',c:'+41'},{f:'🇸🇾',n:'Syria',c:'+963'},{f:'🇹🇼',n:'Taiwan',c:'+886'},
+  {f:'🇹🇿',n:'Tanzania',c:'+255'},{f:'🇹🇭',n:'Thailand',c:'+66'},{f:'🇹🇳',n:'Tunisia',c:'+216'},
+  {f:'🇹🇷',n:'Turkey',c:'+90'},{f:'🇺🇦',n:'Ukraine',c:'+380'},{f:'🇺🇬',n:'Uganda',c:'+256'},
+  {f:'🇺🇾',n:'Uruguay',c:'+598'},{f:'🇺🇿',n:'Uzbekistan',c:'+998'},{f:'🇻🇳',n:'Vietnam',c:'+84'},
+  {f:'🇾🇪',n:'Yemen',c:'+967'},{f:'🇿🇲',n:'Zambia',c:'+260'},{f:'🇿🇼',n:'Zimbabwe',c:'+263'}
+];
+
+let selectedCode = document.getElementById('ccDialCode').value || '+91';
+let panelOpen = false;
+
+function buildList(filter) {
+  const ul = document.getElementById('ccCountryList');
+  ul.innerHTML = '';
+  const q = (filter||'').toLowerCase().trim();
+  const top = COUNTRIES.filter(c=>c.top);
+  const rest = COUNTRIES.filter(c=>!c.top).sort((a,b)=>a.n.localeCompare(b.n));
+  function match(c){ return !q || c.n.toLowerCase().includes(q) || c.c.includes(q); }
+  function makeItem(c){
+    const li = document.createElement('li');
+    if (c.c === selectedCode) li.classList.add('selected');
+    li.innerHTML = '<span class="li-flag">'+c.f+'</span><span class="li-name">'+c.n+'</span><span class="li-code">'+c.c+'</span>';
+    li.onclick = function(){ selectCode(c.c, c.f); };
+    return li;
+  }
+  if (!q) {
+    const d1=document.createElement('li');d1.className='cc-divider';d1.textContent='Popular';ul.appendChild(d1);
+    top.forEach(c=>ul.appendChild(makeItem(c)));
+    const d2=document.createElement('li');d2.className='cc-divider';d2.textContent='All Countries';ul.appendChild(d2);
+    rest.forEach(c=>ul.appendChild(makeItem(c)));
+  } else {
+    const all=[...top,...rest].filter(match);
+    if(!all.length){const li=document.createElement('li');li.style.cssText='color:var(--ink-muted);font-style:italic;pointer-events:none';li.textContent='No results';ul.appendChild(li);}
+    else all.forEach(c=>ul.appendChild(makeItem(c)));
+  }
+}
+
+function selectCode(code, flag) {
+  selectedCode = code;
+  document.getElementById('ccDialCode').value = code;
+  document.getElementById('ccFlagDisplay').textContent = flag;
+  document.getElementById('ccCodeDisplay').textContent = code;
+  closePanel();
+  document.getElementById('ccNumberInput').focus();
+  updateFull();
+}
+
+function updateFull() {
+  const num = document.getElementById('ccNumberInput').value.replace(/\s/g,'');
+  document.getElementById('ccPhoneFull').value = num ? selectedCode + num : '';
+}
+
+window.toggleCCPanel = function() {
+  panelOpen = !panelOpen;
+  document.getElementById('ccPanel').classList.toggle('open', panelOpen);
+  document.getElementById('ccArrow').classList.toggle('open', panelOpen);
+  if (panelOpen) { buildList(''); setTimeout(()=>document.getElementById('ccSearchInput').focus(),60); }
+};
+window.filterCCList = function(v){ buildList(v); };
+function closePanel(){ panelOpen=false; document.getElementById('ccPanel').classList.remove('open'); document.getElementById('ccArrow').classList.remove('open'); }
+
+document.addEventListener('click', function(e){
+  if (!document.getElementById('phoneCCWrap').contains(e.target)) closePanel();
+});
+
+document.getElementById('ccNumberInput').addEventListener('input', updateFull);
+document.querySelector('form[enctype]').addEventListener('submit', function(){ updateFull(); });
+updateFull();
+buildList('');
+})();
+
+// ── Profile dark mode toggle (subscriber only) ────────────────────────────────
+(function () {
+  var btn = document.getElementById('profileDarkToggle');
+  if (!btn) return;
+  var KEY = window.BLOGSITE_THEME_KEY || ('blogsite-theme-' + '<?= (int)$uid_p ?>');
+  var html = document.documentElement;
+  function isDark() { return html.getAttribute('data-theme') === 'dark'; }
+  function syncBtn() { btn.setAttribute('aria-pressed', isDark() ? 'true' : 'false'); }
+  syncBtn();
+  btn.addEventListener('click', function () {
+    if (isDark()) { html.removeAttribute('data-theme'); localStorage.setItem(KEY, 'light'); }
+    else { html.setAttribute('data-theme', 'dark'); localStorage.setItem(KEY, 'dark'); }
+    syncBtn();
+  });
+})();
+</script>

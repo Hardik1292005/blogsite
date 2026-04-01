@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /actions/
+Disallow: /config/
+Disallow: /setup.php
+
+Sitemap: http://localhost/blogsite/sitemap.xml.php

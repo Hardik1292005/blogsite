@@ -1,0 +1,704 @@
+/* ===============================================
+   BlogSite - Admin Dark Mode
+   Place at: assets/css/dark-mode-admin.css
+   Link AFTER admin.css in admin/header.php
+   =============================================== */
+
+[data-theme="dark"] {
+  --cream:        #0f1117;
+  --white:        #181c26;
+  --ink:          #e8e6e1;
+  --ink-muted:    #8f8b84;
+  --border:       #252830;
+  --border-dark:  #32363f;
+  --pistachio-pale: #1a2e1a;
+  --pistachio-dark: #8fbc74;
+  --shadow-sm:    0 2px 8px  rgba(0,0,0,0.3);
+  --shadow-md:    0 8px 24px rgba(0,0,0,0.4);
+}
+
+/* ── Body & base ───────────────────────────────────────────────────── */
+[data-theme="dark"] body {
+  background: #0f1117;
+  color: #e8e6e1;
+}
+
+/* ── Topbar ────────────────────────────────────────────────────────── */
+[data-theme="dark"] .admin-topbar {
+  background: #181c26;
+  border-bottom-color: #252830;
+}
+[data-theme="dark"] .topbar-title {
+  color: #e8e6e1;
+}
+[data-theme="dark"] .topbar-user {
+  color: #8f8b84;
+}
+[data-theme="dark"] .topbar-notification {
+  background: #252830;
+  border-color: #32363f;
+  color: #8f8b84;
+}
+[data-theme="dark"] .topbar-notification:hover {
+  background: #2d3240;
+  color: #e8e6e1;
+}
+
+/* ── Stat cards ────────────────────────────────────────────────────── */
+[data-theme="dark"] .stat-card {
+  background: #181c26;
+  border-color: #252830;
+}
+[data-theme="dark"] .stat-value {
+  color: #e8e6e1;
+}
+[data-theme="dark"] .stat-label {
+  color: #8f8b84;
+}
+
+/* ── Admin cards & tables ──────────────────────────────────────────── */
+[data-theme="dark"] .admin-card {
+  background: #181c26;
+  border-color: #252830;
+}
+[data-theme="dark"] .admin-card-header {
+  border-bottom-color: #252830;
+}
+[data-theme="dark"] .admin-card-title {
+  color: #e8e6e1;
+}
+[data-theme="dark"] .admin-table th {
+  background: #13161e;
+  color: #8f8b84;
+  border-bottom-color: #252830;
+}
+[data-theme="dark"] .admin-table td {
+  border-bottom-color: #252830;
+  color: #c8c4bc;
+}
+[data-theme="dark"] .admin-table tr:hover td {
+  background: #1e2230;
+}
+[data-theme="dark"] .td-title {
+  color: #e8e6e1;
+}
+
+/* ── Forms ─────────────────────────────────────────────────────────── */
+[data-theme="dark"] .form-label {
+  color: #c8c4bc;
+}
+[data-theme="dark"] .form-input,
+[data-theme="dark"] .form-textarea,
+[data-theme="dark"] .form-select {
+  background: #13161e;
+  border-color: #32363f;
+  color: #e8e6e1;
+}
+[data-theme="dark"] .form-input:focus,
+[data-theme="dark"] .form-textarea:focus,
+[data-theme="dark"] .form-select:focus {
+  border-color: #8fbc74;
+  box-shadow: 0 0 0 3px rgba(143, 188, 116, 0.15);
+}
+[data-theme="dark"] .form-hint {
+  color: #8f8b84;
+}
+[data-theme="dark"] .search-input {
+  background: #13161e;
+  border-color: #32363f;
+  color: #e8e6e1;
+}
+[data-theme="dark"] .search-input:focus {
+  border-color: #8fbc74;
+}
+
+/* ── Action buttons ────────────────────────────────────────────────── */
+[data-theme="dark"] .action-btn,
+[data-theme="dark"] .action-link {
+  border-color: #32363f;
+  color: #8f8b84;
+  background: transparent;
+}
+[data-theme="dark"] .action-btn:hover,
+[data-theme="dark"] .action-link:hover {
+  background: #252830;
+  color: #e8e6e1;
+}
+
+/* ── Buttons ───────────────────────────────────────────────────────── */
+[data-theme="dark"] .btn-ghost {
+  color: #8f8b84;
+  border-color: #32363f;
+}
+[data-theme="dark"] .btn-ghost:hover {
+  background: #252830;
+  color: #e8e6e1;
+}
+[data-theme="dark"] .btn-outline {
+  color: #8fbc74;
+  border-color: #8fbc74;
+}
+[data-theme="dark"] .btn-outline:hover {
+  background: #8fbc74;
+  color: #0f1117;
+}
+
+/* ── Image upload ──────────────────────────────────────────────────── */
+[data-theme="dark"] .image-upload-area {
+  border-color: #32363f;
+  background: #13161e;
+  color: #8f8b84;
+}
+[data-theme="dark"] .image-upload-area:hover {
+  border-color: #8fbc74;
+  background: #1a2e1a;
+}
+
+/* ── Quill editor ──────────────────────────────────────────────────── */
+[data-theme="dark"] .ql-toolbar {
+  background: #13161e !important;
+  border-color: #32363f !important;
+}
+[data-theme="dark"] .ql-toolbar .ql-stroke {
+  stroke: #8f8b84;
+}
+[data-theme="dark"] .ql-toolbar .ql-fill {
+  fill: #8f8b84;
+}
+[data-theme="dark"] .ql-toolbar button:hover .ql-stroke {
+  stroke: #8fbc74;
+}
+[data-theme="dark"] .ql-container {
+  background: #181c26 !important;
+  border-color: #32363f !important;
+  color: #e8e6e1 !important;
+}
+[data-theme="dark"] .ql-editor {
+  color: #e8e6e1;
+}
+[data-theme="dark"] .ql-editor.ql-blank::before {
+  color: #5c5956;
+}
+
+/* ── Activity page ─────────────────────────────────────────────────── */
+[data-theme="dark"] .activity-tab {
+  background: #181c26;
+  border-color: #32363f;
+  color: #8f8b84;
+}
+[data-theme="dark"] .activity-tab:hover {
+  border-color: #8fbc74;
+  color: #8fbc74;
+}
+[data-theme="dark"] .activity-tab.active {
+  background: #8fbc74;
+  border-color: #8fbc74;
+  color: #0f1117;
+}
+[data-theme="dark"] .activity-tab:not(.active) .tab-count {
+  background: #252830;
+  color: #8f8b84;
+}
+[data-theme="dark"] .activity-card {
+  background: #181c26;
+  border-color: #252830;
+}
+[data-theme="dark"] .activity-card:hover {
+  box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+}
+[data-theme="dark"] .activity-card-title {
+  color: #e8e6e1;
+}
+[data-theme="dark"] .activity-card-actor {
+  color: #8f8b84;
+}
+[data-theme="dark"] .activity-card-label {
+  background: #252830;
+  color: #8f8b84;
+}
+[data-theme="dark"] .act-page-btn {
+  background: #181c26;
+  border-color: #32363f;
+  color: #c8c4bc;
+}
+[data-theme="dark"] .act-page-btn:hover {
+  border-color: #8fbc74;
+  color: #8fbc74;
+}
+[data-theme="dark"] .act-page-btn.active {
+  background: #8fbc74;
+  border-color: #8fbc74;
+  color: #0f1117;
+}
+
+/* ── Membership admin ──────────────────────────────────────────────── */
+[data-theme="dark"] .mem-tab {
+  background: #181c26;
+  border-color: #32363f;
+  color: #c8c4bc;
+}
+[data-theme="dark"] .mem-tab:hover:not(.active) {
+  background: #252830;
+}
+[data-theme="dark"] .stat-box {
+  background: #181c26;
+  border-color: #252830;
+}
+[data-theme="dark"] .stat-lbl {
+  color: #8f8b84;
+}
+[data-theme="dark"] .member-row {
+  border-bottom-color: #252830;
+}
+
+/* ── Bulk bar ──────────────────────────────────────────────────────── */
+[data-theme="dark"] .bulk-bar {
+  background: #2a2310;
+  border-color: #b45309;
+}
+[data-theme="dark"] .bulk-count {
+  color: #fcd34d;
+}
+
+/* ── Notification dropdown ─────────────────────────────────────────── */
+[data-theme="dark"] .admin-notif-dropdown {
+  background: #181c26;
+  border-color: #252830;
+  box-shadow: 0 16px 48px rgba(0,0,0,0.5);
+}
+[data-theme="dark"] .admin-notif-header {
+  border-bottom-color: #252830;
+}
+[data-theme="dark"] .admin-notif-title {
+  color: #e8e6e1;
+}
+[data-theme="dark"] .admin-notif-item {
+  border-bottom-color: #252830;
+  color: #c8c4bc;
+}
+[data-theme="dark"] .admin-notif-item:hover {
+  background: #1e2230;
+}
+[data-theme="dark"] .admin-notif-item-title {
+  color: #e8e6e1;
+}
+[data-theme="dark"] .admin-notif-item-msg {
+  color: #8f8b84;
+}
+[data-theme="dark"] .admin-notif-item-time {
+  color: #5c5956;
+}
+[data-theme="dark"] .admin-notif-icon {
+  background: #252830;
+}
+[data-theme="dark"] .admin-notif-empty {
+  color: #8f8b84;
+}
+[data-theme="dark"] .admin-notif-footer {
+  background: #13161e;
+  border-top-color: #252830;
+}
+[data-theme="dark"] .admin-notif-loading {
+  color: #8f8b84;
+}
+
+/* ── Alerts ────────────────────────────────────────────────────────── */
+[data-theme="dark"] .alert-success {
+  background: #0d2010;
+  color: #6ee7a0;
+  border-left-color: #22c55e;
+}
+[data-theme="dark"] .alert-error {
+  background: #200d0d;
+  color: #fca5a5;
+  border-left-color: #ef4444;
+}
+[data-theme="dark"] .alert-info {
+  background: #1a2e1a;
+  color: #8fbc74;
+  border-left-color: #8fbc74;
+}
+[data-theme="dark"] .alert-warning {
+  background: #1f1a0a;
+  color: #fcd34d;
+  border-left-color: #f59e0b;
+}
+
+/* ── Misc ──────────────────────────────────────────────────────────── */
+[data-theme="dark"] .text-muted {
+  color: #8f8b84;
+}
+[data-theme="dark"] .empty-state {
+  color: #8f8b84;
+}
+[data-theme="dark"] .thumbnail-sm {
+  background: #252830;
+}
+[data-theme="dark"] .row-selected td {
+  background: #1a2e1a !important;
+}
+
+/* ── Dark mode toggle (same style as public site) ──────────────────── */
+.dark-mode-toggle {
+  position: relative;
+  width: 54px;
+  height: 28px;
+  border-radius: 100px;
+  background: #32363f;
+  border: 1.5px solid #32363f;
+  cursor: pointer;
+  transition: background 0.3s ease, border-color 0.3s ease;
+  flex-shrink: 0;
+  padding: 0;
+  outline: none;
+}
+.dark-mode-toggle:focus-visible {
+  box-shadow: 0 0 0 3px rgba(143, 188, 116, 0.4);
+}
+.dark-mode-toggle .dm-track {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 5px;
+  height: 100%;
+  font-size: 0.65rem;
+  pointer-events: none;
+}
+.dark-mode-toggle .dm-sun  { opacity: 1;   transition: opacity 0.2s; }
+.dark-mode-toggle .dm-moon { opacity: 0.4; transition: opacity 0.2s; }
+.dark-mode-toggle .dm-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), background 0.3s;
+  pointer-events: none;
+}
+[data-theme="dark"] .dark-mode-toggle {
+  background: #8fbc74;
+  border-color: #8fbc74;
+}
+[data-theme="dark"] .dark-mode-toggle .dm-knob {
+  transform: translateX(26px);
+  background: #0f1117;
+}
+[data-theme="dark"] .dark-mode-toggle .dm-sun  { opacity: 0.4; }
+[data-theme="dark"] .dark-mode-toggle .dm-moon { opacity: 1;   }
+
+/* ════════════════════════════════════════════════════════════════════
+   FIX 1 — Create Post page (.cp-card, .cp-sidebar-card)
+════════════════════════════════════════════════════════════════════ */
+[data-theme="dark"] .cp-card,
+[data-theme="dark"] .cp-sidebar-card {
+  background: #181c26 !important;
+  border-color: #252830 !important;
+  color: #e8e6e1 !important;
+}
+[data-theme="dark"] .cp-card-label,
+[data-theme="dark"] .cp-sidebar-title {
+  color: #e8e6e1 !important;
+}
+[data-theme="dark"] .cp-page-header {
+  background: #181c26 !important;
+  border-bottom-color: #252830 !important;
+}
+[data-theme="dark"] .cp-page-title {
+  color: #e8e6e1 !important;
+}
+/* "Set up membership plan" info box inside create post */
+[data-theme="dark"] .cp-sidebar-card [style*="background:#fff"],
+[data-theme="dark"] .cp-sidebar-card [style*="background: #fff"],
+[data-theme="dark"] .cp-card [style*="background:#fff"],
+[data-theme="dark"] .cp-card [style*="background: #fff"] {
+  background: #252830 !important;
+  border-color: #32363f !important;
+  color: #c8c4bc !important;
+}
+
+
+/* Payment method cards — CSS variables only (JS handles active state) */
+[data-theme="dark"] {
+  --pm-card-bg: #1e2230;
+  --pm-dot-bg:  #3d4250;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   Payment Panels — Razorpay / Bank Transfer / Card
+   (membership_admin.php — panel_accept_card, _netbanking, _bank)
+════════════════════════════════════════════════════════════════════ */
+[data-theme="dark"] {
+  --pm-panel-bg:     #1e2230;   /* outer white card → dark */
+  --pm-input-bg:     #13161e;   /* #fafafa inputs → dark */
+  --pm-code-bg:      #252830;   /* inline code bg */
+  --pm-info-bg:      rgba(255,255,255,0.04);  /* razorpay info banner */
+  --pm-info-border:  rgba(255,255,255,0.10);
+}
+
+/* Panel inputs — text colour (colour:var(--ink) already adapts, but border needs update) */
+[data-theme="dark"] #panel_accept_card input,
+[data-theme="dark"] #panel_accept_card textarea,
+[data-theme="dark"] #panel_accept_netbanking input,
+[data-theme="dark"] #panel_accept_netbanking textarea,
+[data-theme="dark"] #panel_accept_bank input,
+[data-theme="dark"] #panel_accept_bank textarea {
+  background: #13161e !important;
+  border-color: #32363f !important;
+  color: #e8e6e1 !important;
+}
+
+/* Panel header text (Net Banking, Bank Transfer title — rendered muted by PHP) */
+[data-theme="dark"] #panel_accept_card [style*="color:var(--ink)"],
+[data-theme="dark"] #panel_accept_netbanking [style*="color:var(--ink)"],
+[data-theme="dark"] #panel_accept_bank [style*="color:var(--ink)"] {
+  color: #e8e6e1 !important;
+}
+
+/* Razorpay info banner text */
+[data-theme="dark"] #panel_accept_card [style*="color:var(--ink-muted)"],
+[data-theme="dark"] #panel_accept_netbanking [style*="color:var(--ink-muted)"] {
+  color: #8f8b84 !important;
+}
+
+/* Eye toggle button inside secret field */
+[data-theme="dark"] #panel_accept_card button[onclick*="toggleSecret"],
+[data-theme="dark"] #panel_accept_netbanking button[onclick*="toggleSecret"] {
+  color: #8f8b84 !important;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+/* "Get your API keys from..." line text */
+[data-theme="dark"] #panel_accept_card > div > div:last-child,
+[data-theme="dark"] #panel_accept_netbanking > div > div:last-child {
+  color: #8f8b84 !important;
+}
+
+/* Panel outer border (uses $color + 33 hex opacity — override to a dark border) */
+[data-theme="dark"] #panel_accept_card > div,
+[data-theme="dark"] #panel_accept_netbanking > div,
+[data-theme="dark"] #panel_accept_bank > div {
+  border-color: #32363f !important;
+}
+/* ════════════════════════════════════════════════════════════════════
+   Newsletter page fixes
+════════════════════════════════════════════════════════════════════ */
+
+/* SMTP warning banner (hardcoded #fffbeb background) */
+[data-theme="dark"] [style*="background:#fffbeb"],
+[data-theme="dark"] [style*="background: #fffbeb"] {
+  background: #2a200a !important;
+  border-color: #7c5b0a !important;
+  color: #fcd34d !important;
+}
+[data-theme="dark"] [style*="background:#fffbeb"] span,
+[data-theme="dark"] [style*="background:#fffbeb"] strong {
+  color: #fcd34d !important;
+}
+
+/* Tab navigation links (inline color styles) */
+[data-theme="dark"] [style*="border-bottom:2px solid"] {
+  color: var(--ink) !important;
+}
+[data-theme="dark"] [style*="color:var(--ink-muted)"][href*="?tab="] {
+  color: #8f8b84 !important;
+}
+
+/* Send success banner (#f0fdf4 background) */
+[data-theme="dark"] [style*="background:#f0fdf4"],
+[data-theme="dark"] [style*="background: #f0fdf4"] {
+  background: #0d2010 !important;
+  border-color: #166534 !important;
+}
+[data-theme="dark"] [style*="background:#f0fdf4"] *,
+[data-theme="dark"] [style*="background: #f0fdf4"] * {
+  color: #6ee7a0 !important;
+}
+
+/* Send error banner (#fef2f2 background) */
+[data-theme="dark"] [style*="background:#fef2f2"],
+[data-theme="dark"] [style*="background: #fef2f2"] {
+  background: #200d0d !important;
+  border-color: #991b1b !important;
+}
+[data-theme="dark"] [style*="background:#fef2f2"] *,
+[data-theme="dark"] [style*="background: #fef2f2"] * {
+  color: #fca5a5 !important;
+}
+
+/* Send history table — hardcoded inline colors */
+[data-theme="dark"] .admin-page-title,
+[data-theme="dark"] .admin-page-subtitle {
+  color: #e8e6e1;
+}
+
+/* Insert post buttons (background:var(--cream)) already adapts via CSS var,
+   but hardcoded color:var(--ink) on buttons should be fine — just ensure
+   the border is visible */
+[data-theme="dark"] [style*="background:var(--cream)"][style*="border:1px solid var(--border)"] {
+  background: #181c26 !important;
+  border-color: #32363f !important;
+  color: #c8c4bc !important;
+}
+
+/* Send history status badges */
+[data-theme="dark"] [style*="color:#16a34a"] { color: #4ade80 !important; }
+[data-theme="dark"] [style*="color:#dc2626"] { color: #f87171 !important; }
+[data-theme="dark"] [style*="color:#14532d"] { color: #6ee7a0 !important; }
+[data-theme="dark"] [style*="color:#166534"] { color: #4ade80 !important; }
+[data-theme="dark"] [style*="color:#991b1b"] { color: #fca5a5 !important; }
+/* ── Custom dropdown trigger (encryption field) ────────────────────────── */
+[data-theme="dark"] #smtpEncTrigger {
+  background: #13161e !important;
+  border-color: #32363f !important;
+  color: #e8e6e1 !important;
+}
+[data-theme="dark"] #smtpEncMenu {
+  background: #1e2130 !important;
+  border-color: #32363f !important;
+}
+[data-theme="dark"] .smtpEncOption {
+  color: #e8e6e1 !important;
+}
+/* ════════════════════════════════════════════════════════════════════
+   Membership Plan Preview Card (admin/membership_admin.php)
+   — background:#fff benefits section, border hardcoded #e5e7eb
+════════════════════════════════════════════════════════════════════ */
+
+/* Outer card border */
+[data-theme="dark"] .admin-card-body [style*="border:2px solid #e5e7eb"] {
+  border-color: #32363f !important;
+}
+
+/* White benefits body inside preview card */
+[data-theme="dark"] .admin-card-body [style*="padding:20px;background:#fff"] {
+  background: #181c26 !important;
+}
+
+/* Benefits text rows */
+[data-theme="dark"] .admin-card-body [style*="padding:20px;background:#fff"] div {
+  color: #c8c4bc !important;
+}
+
+/* Checkmark colour stays green — no override needed */
+
+/* ════════════════════════════════════════════════════════════════════
+   Payment Method Toggle Cards — unselected state
+   (label with background:var(--pm-card-bg,#fff))
+════════════════════════════════════════════════════════════════════ */
+
+/* Unselected method card label (background:#fff fallback) */
+[data-theme="dark"] label[id^="lbl_"] {
+  background: #1e2230 !important;
+}
+
+/* Label text inside payment method toggle */
+[data-theme="dark"] label[id^="lbl_"] span[style*="color:var(--ink)"] {
+  color: #c8c4bc !important;
+}
+
+/* Unselected dot */
+[data-theme="dark"] span[id^="dot_"] {
+  background: #3d4250 !important;
+}
+/* Selected dot inherits color from JS inline style — no override needed */
+
+/* ════════════════════════════════════════════════════════════════════
+   Payment Ref <code> tags — hardcoded background:#f3f4f6
+   (membership_overview.php All Subscriptions table)
+════════════════════════════════════════════════════════════════════ */
+
+[data-theme="dark"] code[style*="background:#f3f4f6"],
+[data-theme="dark"] code[style*="background: #f3f4f6"] {
+  background: #252830 !important;
+  color: #c8c4bc !important;
+}
+
+/* Member row ref code tag (membership_admin Members tab) */
+[data-theme="dark"] code {
+  background: #252830 !important;
+  color: #c8c4bc !important;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   Membership Overview — Stat card icon backgrounds & text
+   hardcoded #fef9ec, #d1fae5, #fef3c7, #ecfdf5
+════════════════════════════════════════════════════════════════════ */
+
+[data-theme="dark"] .stat-card-icon[style*="background:#fef9ec"],
+[data-theme="dark"] .stat-card-icon[style*="background:#d1fae5"],
+[data-theme="dark"] .stat-card-icon[style*="background:#fef3c7"],
+[data-theme="dark"] .stat-card-icon[style*="background:#ecfdf5"] {
+  background: #252830 !important;
+}
+
+/* Earned column hardcoded green */
+[data-theme="dark"] td[style*="color:#059669"] {
+  color: #4ade80 !important;
+}
+
+/* Expires column hardcoded green */
+[data-theme="dark"] td[style*="color:#16a34a"] {
+  color: #4ade80 !important;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   Member row — payment ref code tag inline background
+════════════════════════════════════════════════════════════════════ */
+
+[data-theme="dark"] .member-row code,
+[data-theme="dark"] .admin-table td code {
+  background: #252830 !important;
+  color: #c8c4bc !important;
+  border: 1px solid #32363f !important;
+}
+
+/* Active members expires label (hardcoded #16a34a inline) */
+[data-theme="dark"] .member-row [style*="color:#16a34a"] {
+  color: #4ade80 !important;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   Membership Overview Active Plans table — "3 ACTIVE" badge
+   and hardcoded stat value colours
+════════════════════════════════════════════════════════════════════ */
+
+[data-theme="dark"] .stat-value[style*="color:#d97706"] { color: #fbbf24 !important; }
+[data-theme="dark"] .stat-value[style*="color:#065f46"] { color: #4ade80 !important; }
+[data-theme="dark"] .stat-value[style*="color:#92400e"] { color: #fcd34d !important; }
+[data-theme="dark"] .stat-value[style*="color:#059669"] { color: #4ade80 !important; }
+
+/* QR editor modal strip (hardcoded #fafafa background) */
+[data-theme="dark"] [style*="background:#fafafa"],
+[data-theme="dark"] [style*="background: #fafafa"] {
+  background: #181c26 !important;
+  border-color: #252830 !important;
+}
+[data-theme="dark"] [style*="background:#fafafa"] *,
+[data-theme="dark"] [style*="background: #fafafa"] * {
+  color: #c8c4bc !important;
+}
+
+/* QR tool buttons (hardcoded background:#fff, color:#374151) */
+[data-theme="dark"] .qr-tool-btn:not(.active) {
+  background: #1e2230 !important;
+  border-color: #32363f !important;
+  color: #c8c4bc !important;
+}
+[data-theme="dark"] .qr-tool-btn:not(.active):hover {
+  background: #252830 !important;
+}
+
+/* ── Sidebar toggle button (hamburger) ─────────────────────────────── */
+[data-theme="dark"] .sidebar-toggle-btn {
+  border-color: #32363f;
+  color: #8f8b84;
+}
+[data-theme="dark"] .sidebar-toggle-btn:hover {
+  background: #252830;
+  color: #e8e6e1;
+  border-color: #4a4f5a;
+}

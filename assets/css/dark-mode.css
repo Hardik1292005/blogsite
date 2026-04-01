@@ -1,0 +1,346 @@
+/* ===============================================
+   BlogSite - Dark Mode
+   Place at: assets/css/dark-mode.css
+   Link AFTER style.css in your header
+   =============================================== */
+
+/* ── CSS Variables ─────────────────────────────────────────────────── */
+[data-theme="dark"] {
+  --pistachio:       #7fa866;
+  --pistachio-dark:  #8fbc74;
+  --pistachio-light: #2d4a2a;
+  --pistachio-pale:  #1a2e1a;
+  --brown:           #b8926a;
+  --brown-dark:      #c9a47c;
+  --brown-light:     #2e2318;
+  --cream:           #0f1117;
+  --white:           #181c26;
+  --ink:             #e8e6e1;
+  --ink-light:       #c8c4bc;
+  --ink-muted:       #8f8b84;
+  --ink-faint:       #5c5956;
+  --border:          #252830;
+  --border-dark:     #32363f;
+  --shadow-sm:       0 2px 8px  rgba(0,0,0,0.3);
+  --shadow-md:       0 8px 24px rgba(0,0,0,0.4);
+  --shadow-lg:       0 16px 48px rgba(0,0,0,0.5);
+}
+
+/* ── Base ──────────────────────────────────────────────────────────── */
+[data-theme="dark"] body,
+[data-theme="dark"] html {
+  background-color: var(--cream);
+  color: var(--ink);
+}
+
+/* ── Header / Navbar ───────────────────────────────────────────────── */
+[data-theme="dark"] .site-header {
+  background: rgba(15, 17, 23, 0.95);
+  border-bottom-color: var(--border);
+}
+
+/* ── Mobile menu ───────────────────────────────────────────────────── */
+[data-theme="dark"] .mobile-menu {
+  background: var(--white);
+}
+[data-theme="dark"] .mobile-menu-nav a:hover {
+  background: var(--cream);
+}
+
+/* ── Search overlay ────────────────────────────────────────────────── */
+[data-theme="dark"] .search-overlay {
+  background: rgba(0, 0, 0, 0.92);
+}
+[data-theme="dark"] .search-input-wrap {
+  background: var(--white);
+}
+[data-theme="dark"] .search-input {
+  background: transparent;
+  color: var(--ink);
+}
+
+/* ── Cards / Widgets ───────────────────────────────────────────────── */
+[data-theme="dark"] .post-card,
+[data-theme="dark"] .sidebar-widget,
+[data-theme="dark"] .featured-post,
+[data-theme="dark"] .hero-card,
+[data-theme="dark"] .category-card,
+[data-theme="dark"] .perk-card {
+  background: var(--white);
+  border-color: var(--border);
+}
+
+/* ── Post content ──────────────────────────────────────────────────── */
+[data-theme="dark"] .post-content pre,
+[data-theme="dark"] .post-content code {
+  background: #0d0f16;
+  color: #8fbc74;
+}
+
+/* ── Comment form ──────────────────────────────────────────────────── */
+[data-theme="dark"] .comment-form {
+  background: var(--cream);
+}
+
+/* ── Auth pages ────────────────────────────────────────────────────── */
+[data-theme="dark"] .auth-page {
+  background: linear-gradient(135deg, #1a2e1a 0%, #0f1117 50%, #2e2318 100%);
+}
+[data-theme="dark"] .auth-card {
+  background: var(--white);
+  border-color: var(--border);
+}
+
+/* ── Newsletter widget (sidebar) ───────────────────────────────────── */
+[data-theme="dark"] .newsletter-widget {
+  background: linear-gradient(135deg, #1a2e1a, #2e2318);
+  border-color: var(--pistachio-light);
+}
+
+/* ── Membership / checkout ─────────────────────────────────────────── */
+[data-theme="dark"] .plan-card {
+  background: linear-gradient(160deg, #0d1a0d 0%, #1a2e1a 60%, #203d20 100%);
+}
+[data-theme="dark"] .payment-card {
+  background: var(--white);
+  border-color: var(--border);
+}
+[data-theme="dark"] .upi-highlight {
+  background: linear-gradient(135deg, #0d2010, #102518);
+  border-color: #2a6b3a;
+}
+[data-theme="dark"] .upi-id-big {
+  background: var(--white);
+  color: #6ee7a0;
+  border-color: #2a6b3a;
+}
+
+/* ── Notification dropdowns ────────────────────────────────────────── */
+[data-theme="dark"] .admin-notif-dropdown,
+[data-theme="dark"] .bell-dropdown {
+  background: var(--white);
+  border-color: var(--border);
+}
+[data-theme="dark"] .admin-notif-header,
+[data-theme="dark"] .bell-dropdown-header {
+  border-bottom-color: var(--border);
+}
+[data-theme="dark"] .admin-notif-item:hover,
+[data-theme="dark"] .bell-notif-item:hover {
+  background: var(--cream);
+}
+[data-theme="dark"] .admin-notif-footer,
+[data-theme="dark"] .bell-dropdown-footer {
+  background: var(--cream);
+  border-top-color: var(--border);
+}
+
+/* ── FOOTER ────────────────────────────────────────────────────────── */
+[data-theme="dark"] .site-footer {
+  background: #0d1117;
+  color: #e8e6e1;
+}
+[data-theme="dark"] .footer-grid {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+[data-theme="dark"] .footer-brand {
+  color: #f0ede8;
+}
+[data-theme="dark"] .footer-desc {
+  color: rgba(240, 237, 232, 0.55);
+}
+[data-theme="dark"] .footer-heading {
+  color: rgba(240, 237, 232, 0.4);
+}
+[data-theme="dark"] .footer-links a {
+  color: rgba(240, 237, 232, 0.6);
+}
+[data-theme="dark"] .footer-links a:hover {
+  color: var(--pistachio-dark);
+}
+[data-theme="dark"] .footer-social-link {
+  border-color: rgba(240, 237, 232, 0.18);
+  color: rgba(240, 237, 232, 0.7);
+}
+[data-theme="dark"] .footer-social-link:hover {
+  background: var(--pistachio);
+  border-color: var(--pistachio);
+  color: #ffffff;
+}
+[data-theme="dark"] .footer-newsletter-input {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #f0ede8;
+}
+[data-theme="dark"] .footer-newsletter-input:focus {
+  border-color: var(--pistachio);
+}
+[data-theme="dark"] .footer-newsletter-input::placeholder {
+  color: rgba(240, 237, 232, 0.35);
+}
+[data-theme="dark"] .footer-bottom {
+  color: rgba(240, 237, 232, 0.35);
+}
+[data-theme="dark"] .footer-bottom a {
+  color: var(--pistachio-dark);
+}
+
+/* ── AUTHOR PROFILE PAGE ───────────────────────────────────────────────
+   Root cause: .ap-header-wrap has hardcoded background:#fff in author.php
+   Fix: override it and all child text colours
+─────────────────────────────────────────────────────────────────────── */
+
+/* This is the white bar that stretches full width behind the author info */
+[data-theme="dark"] .ap-header-wrap {
+  background: var(--white) !important;
+  border-bottom-color: var(--border) !important;
+}
+
+/* Author name */
+[data-theme="dark"] .ap-name {
+  color: var(--ink) !important;
+}
+
+/* Bio */
+[data-theme="dark"] .ap-bio {
+  color: var(--ink-light) !important;
+}
+
+/* Stats numbers (0 Posts, 0 Followers etc.) */
+[data-theme="dark"] .ap-stat-num {
+  color: var(--ink) !important;
+}
+
+/* Stats labels */
+[data-theme="dark"] .ap-stat-label {
+  color: var(--ink-muted) !important;
+}
+
+/* Avatar ring border */
+[data-theme="dark"] .ap-avatar-ring {
+  border-color: var(--border-dark) !important;
+}
+
+/* Posts section below the header */
+[data-theme="dark"] .ap-posts-section {
+  background: var(--cream);
+}
+
+/* Sort tabs — Latest / Popular / Oldest */
+[data-theme="dark"] .ap-sort-tab {
+  color: var(--ink-muted);
+}
+[data-theme="dark"] .ap-sort-tab:hover {
+  background: var(--white);
+  color: var(--ink);
+}
+[data-theme="dark"] .ap-sort-tab.active {
+  background: var(--pistachio-pale);
+  color: var(--pistachio-dark);
+  border-color: var(--pistachio-light);
+}
+
+/* Category filter chips */
+[data-theme="dark"] .ap-cat-chip {
+  border-color: var(--border);
+  color: var(--ink-muted);
+}
+[data-theme="dark"] .ap-cat-chip:hover {
+  border-color: var(--pistachio-dark);
+  color: var(--pistachio-dark);
+}
+[data-theme="dark"] .ap-cat-chip.active {
+  background: var(--pistachio-dark);
+  color: #ffffff;
+  border-color: var(--pistachio-dark);
+}
+
+/* No posts empty state */
+[data-theme="dark"] .ap-empty {
+  color: var(--ink-muted);
+}
+
+/* Pagination */
+[data-theme="dark"] .ap-pagination a,
+[data-theme="dark"] .ap-pagination span {
+  border-color: var(--border);
+  color: var(--ink-muted);
+}
+[data-theme="dark"] .ap-pagination a:hover {
+  border-color: var(--pistachio-dark);
+  color: var(--pistachio-dark);
+}
+[data-theme="dark"] .ap-pagination span.cur {
+  background: var(--pistachio-dark);
+  color: #ffffff;
+  border-color: var(--pistachio-dark);
+}
+
+/* ── Profile header (profile.php) ──────────────────────────────────── */
+[data-theme="dark"] .profile-header {
+  background: var(--white);
+  border-bottom-color: var(--border);
+}
+[data-theme="dark"] .profile-name {
+  color: var(--ink);
+}
+[data-theme="dark"] .profile-bio {
+  color: var(--ink-muted);
+}
+[data-theme="dark"] .profile-stat-num {
+  color: var(--pistachio-dark);
+}
+[data-theme="dark"] .profile-stat-lbl {
+  color: var(--ink-faint);
+}
+
+/* ── Dark mode toggle button ───────────────────────────────────────── */
+.dark-mode-toggle {
+  position: relative;
+  width: 54px;
+  height: 28px;
+  border-radius: 100px;
+  background: var(--border-dark);
+  border: 1.5px solid var(--border-dark);
+  cursor: pointer;
+  transition: background 0.3s ease, border-color 0.3s ease;
+  flex-shrink: 0;
+  padding: 0;
+  outline: none;
+}
+.dark-mode-toggle:focus-visible {
+  box-shadow: 0 0 0 3px rgba(135, 174, 115, 0.4);
+}
+.dark-mode-toggle .dm-track {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 5px;
+  height: 100%;
+  font-size: 0.65rem;
+  pointer-events: none;
+}
+.dark-mode-toggle .dm-sun  { opacity: 1;   transition: opacity 0.2s; }
+.dark-mode-toggle .dm-moon { opacity: 0.4; transition: opacity 0.2s; }
+.dark-mode-toggle .dm-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), background 0.3s;
+  pointer-events: none;
+}
+[data-theme="dark"] .dark-mode-toggle {
+  background: var(--pistachio-dark);
+  border-color: var(--pistachio-dark);
+}
+[data-theme="dark"] .dark-mode-toggle .dm-knob {
+  transform: translateX(26px);
+  background: #0f1117;
+}
+[data-theme="dark"] .dark-mode-toggle .dm-sun  { opacity: 0.4; }
+[data-theme="dark"] .dark-mode-toggle .dm-moon { opacity: 1;   }
