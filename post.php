@@ -254,59 +254,143 @@ $og_image   = $post['featured_image'] ? UPLOADS_URL . $post['featured_image'] : 
 require_once 'includes/header.php';
 ?>
 
-<!-- POST HEADER -->
-<div class="post-header">
-  <div class="container-sm">
-    <div class="breadcrumb">
-      <a href="<?= SITE_URL ?>">Home</a>
-      <span class="breadcrumb-sep">/</span>
-      <a href="blog.php">Blog</a>
-      <?php if($post['cat_name']): ?>
-      <span class="breadcrumb-sep">/</span>
-      <a href="category.php?slug=<?= $post['cat_slug'] ?>"><?= htmlspecialchars($post['cat_name']) ?></a>
+<!-- POST COVER HERO -->
+<div class="post-cover-hero" style="
+  position:relative;
+  min-height:520px;
+  display:flex;
+  flex-direction:column;
+  justify-content:flex-end;
+  overflow:hidden;
+  background:#0d1117;
+">
+  <?php if($post['featured_image']): ?>
+  <!-- Full-bleed background image -->
+  <div style="
+    position:absolute;inset:0;
+    background:url('<?= UPLOADS_URL . htmlspecialchars($post['featured_image']) ?>') center/cover no-repeat;
+    z-index:0;
+  "></div>
+  <!-- Dark gradient overlay — heavier at bottom for readability -->
+  <div style="
+    position:absolute;inset:0;
+    background:linear-gradient(
+      to bottom,
+      rgba(0,0,0,0.18) 0%,
+      rgba(0,0,0,0.35) 40%,
+      rgba(0,0,0,0.82) 85%,
+      rgba(0,0,0,0.92) 100%
+    );
+    z-index:1;
+  "></div>
+  <?php else: ?>
+  <!-- No image — use brand gradient -->
+  <div style="position:absolute;inset:0;background:linear-gradient(135deg,#1a2e1a 0%,#2d4a2d 50%,#1e3a1e 100%);z-index:0"></div>
+  <?php endif; ?>
+
+  <!-- Content layer -->
+  <div style="position:relative;z-index:2;padding:60px 0 48px">
+    <div class="container-sm">
+
+      <!-- Back link -->
+      <a href="blog.php" style="
+        display:inline-flex;align-items:center;gap:7px;
+        background:rgba(255,255,255,0.12);
+        border:1px solid rgba(255,255,255,0.22);
+        backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+        color:rgba(255,255,255,0.88);
+        font-size:0.82rem;font-weight:600;
+        padding:7px 16px;border-radius:100px;
+        text-decoration:none;
+        transition:background .15s,border-color .15s;
+        margin-bottom:28px;
+      "
+      onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.12)'">
+        ← Back to all articles
+      </a>
+
+      <!-- Category + members badge -->
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:16px">
+        <?php if($post['cat_name']): ?>
+        <a href="category.php?slug=<?= $post['cat_slug'] ?>" style="
+          display:inline-flex;align-items:center;gap:5px;
+          background:var(--pistachio-dark);color:#fff;
+          font-size:0.72rem;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;
+          padding:5px 14px;border-radius:100px;text-decoration:none;
+          transition:opacity .15s;
+        "><?= htmlspecialchars($post['cat_icon'] ?? '') ?> <?= htmlspecialchars($post['cat_name']) ?></a>
+        <?php endif; ?>
+        <span style="color:rgba(255,255,255,0.65);font-size:0.82rem">📖 <?= readingTime($post['content']) ?></span>
+        <?php if($is_members_only): ?>
+        <span style="display:inline-flex;align-items:center;gap:5px;background:linear-gradient(135deg,#f59e0b,#d97706);color:#fff;padding:4px 12px 4px 8px;border-radius:100px;font-size:0.75rem;font-weight:700">
+          <i class="fa-solid fa-star" style="font-size:0.65rem"></i> Members Only
+        </span>
+        <?php endif; ?>
+      </div>
+
+      <!-- Title -->
+      <h1 style="
+        font-family:var(--font-display);
+        font-size:clamp(1.8rem,4.5vw,3rem);
+        font-weight:800;
+        color:#fff;
+        line-height:1.2;
+        margin:0 0 14px;
+        text-shadow:0 2px 12px rgba(0,0,0,0.4);
+        max-width:780px;
+      "><?= htmlspecialchars($post['title']) ?></h1>
+
+      <!-- Excerpt -->
+      <?php if(!empty($post['excerpt'])): ?>
+      <p style="
+        color:rgba(255,255,255,0.75);
+        font-size:1rem;
+        line-height:1.6;
+        margin:0 0 24px;
+        max-width:620px;
+      "><?= htmlspecialchars(strip_tags($post['excerpt'])) ?></p>
       <?php endif; ?>
-    </div>
-    <div class="post-header-label">
-      <?php if($post['cat_name']): ?>
-      <a href="category.php?slug=<?= $post['cat_slug'] ?>" class="badge badge-green"><?= htmlspecialchars($post['cat_name']) ?></a>
-      <?php endif; ?>
-      <?php if($is_members_only): ?>
-      <span style="display:inline-flex;align-items:center;gap:5px;background:linear-gradient(135deg,#f59e0b,#d97706);color:#fff;padding:4px 12px 4px 8px;border-radius:100px;font-size:0.78rem;font-weight:700;vertical-align:middle">
-        <span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;min-width:16px;border-radius:50%;background:linear-gradient(135deg,#f6c90e,#d97706);flex-shrink:0;box-shadow:0 1px 3px rgba(0,0,0,0.15);"><i class="fa-solid fa-star" style="font-size:0.45rem;color:#fff;line-height:1;"></i></span> Members Only
-      </span>
-      <?php endif; ?>
-    </div>
-    <h1 class="post-title"><?= htmlspecialchars($post['title']) ?></h1>
-    <div class="post-meta-row">
-      <div class="post-author-info">
-        <div class="author-avatar" style="width:40px;height:40px;min-width:40px;border-radius:50%;overflow:hidden;flex-shrink:0;display:flex;align-items:center;justify-content:center">
-          <?php if($post['author_image']): ?>
-          <img src="<?= UPLOADS_URL . $post['author_image'] ?>" alt="<?= htmlspecialchars($post['author_name']) ?>" style="width:40px;height:40px;min-width:40px;object-fit:cover;object-position:center;border-radius:50%;display:block" />
-          <?php else: ?>
-          <?= strtoupper(substr($post['author_name'] ?? 'A', 0, 1)) ?>
-          <?php endif; ?>
-        </div>
-        <div>
-          <div style="font-weight:600;font-size:0.92rem"><?= htmlspecialchars($post['author_name'] ?? 'Admin') ?></div>
+
+      <!-- Author row + stats -->
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:16px">
+        <!-- Author -->
+        <a href="author.php?id=<?= $post['author_id'] ?>" style="display:flex;align-items:center;gap:10px;text-decoration:none">
+          <div style="width:40px;height:40px;min-width:40px;border-radius:50%;overflow:hidden;border:2px solid rgba(255,255,255,0.5);flex-shrink:0;background:var(--pistachio);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700">
+            <?php if($post['author_image']): ?>
+            <img src="<?= UPLOADS_URL . htmlspecialchars($post['author_image']) ?>" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block" alt="" />
+            <?php else: ?>
+            <?= strtoupper(substr($post['author_name'] ?? 'A', 0, 1)) ?>
+            <?php endif; ?>
+          </div>
+          <div>
+            <div style="color:#fff;font-weight:600;font-size:0.9rem"><?= htmlspecialchars($post['author_name'] ?? 'Admin') ?></div>
+            <div style="color:rgba(255,255,255,0.6);font-size:0.75rem"><?= date('F j, Y', strtotime($post['created_at'])) ?></div>
+          </div>
+        </a>
+
+        <!-- Stats pills -->
+        <div style="display:flex;align-items:center;gap:10px;margin-left:auto;flex-wrap:wrap">
+          <span style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.2);backdrop-filter:blur(6px);color:rgba(255,255,255,0.88);padding:5px 14px;border-radius:100px;font-size:0.8rem;font-weight:600">
+            👁️ <?= number_format($post['views']) ?> views
+          </span>
+          <!-- Like button -->
+          <button id="postLikeBtn" class="like-btn <?= $user_liked ? 'liked' : '' ?>"
+            data-post-id="<?= $post['id'] ?>" data-liked="<?= $user_liked ? '1' : '0' ?>"
+            style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.2);backdrop-filter:blur(6px);color:rgba(255,255,255,0.88);padding:5px 14px;border-radius:100px;font-size:0.8rem;font-weight:600;cursor:pointer;transition:all .15s;<?= $user_liked ? 'background:rgba(231,76,124,0.3);border-color:rgba(231,76,124,0.6);color:#ff8fb3' : '' ?>">
+            <i id="likeIcon" class="fa-<?= $user_liked ? 'solid' : 'regular' ?> fa-heart" style="<?= $user_liked ? 'color:#ff8fb3' : '' ?>"></i>
+            <span id="likeCount"><?= $post['likes'] ?></span> likes
+          </button>
+          <!-- Save button -->
+          <button id="postSaveBtn" class="like-btn <?= $user_saved ? 'saved' : '' ?>"
+            data-post-id="<?= $post['id'] ?>" data-saved="<?= $user_saved ? '1' : '0' ?>"
+            title="<?= $user_saved ? 'Unsave post' : 'Save post' ?>"
+            style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.2);backdrop-filter:blur(6px);color:rgba(255,255,255,0.88);padding:5px 14px;border-radius:100px;font-size:0.8rem;font-weight:600;cursor:pointer;transition:all .15s;<?= $user_saved ? 'background:rgba(87,173,87,0.3);border-color:rgba(87,173,87,0.6);color:#7dd87d' : '' ?>">
+            <i id="saveIcon" class="fa-<?= $user_saved ? 'solid' : 'regular' ?> fa-bookmark" style="<?= $user_saved ? 'color:#7dd87d' : '' ?>"></i>
+            <?= $user_saved ? 'Saved' : 'Save' ?>
+          </button>
         </div>
       </div>
-      <span>·</span>
-      <span><?= date('F j, Y', strtotime($post['created_at'])) ?></span>
-      <span>·</span>
-      <span>📖 <?= readingTime($post['content']) ?></span>
-      <span>·</span>
-      <span>👁️ <?= number_format($post['views']) ?> views</span>
-      <span>·</span>
-      <span>💬 <span class="comment-count-display"><?= $comment_count ?></span> comments</span>
-      <div style="margin-left:auto;display:flex;gap:8px">
-        <button id="postLikeBtn" class="like-btn <?= $user_liked ? 'liked' : '' ?>" data-post-id="<?= $post['id'] ?>" data-liked="<?= $user_liked ? '1' : '0' ?>">
-          <i id="likeIcon" class="fa-<?= $user_liked ? 'solid' : 'regular' ?> fa-heart"></i>
-          <span id="likeCount"><?= $post['likes'] ?></span>
-        </button>
-        <button id="postSaveBtn" class="like-btn <?= $user_saved ? 'saved' : '' ?>" data-post-id="<?= $post['id'] ?>" data-saved="<?= $user_saved ? '1' : '0' ?>" title="<?= $user_saved ? 'Unsave post' : 'Save post' ?>">
-          <i id="saveIcon" class="fa-<?= $user_saved ? 'solid' : 'regular' ?> fa-bookmark"></i>
-        </button>
-      </div>
+
     </div>
   </div>
 </div>
@@ -331,12 +415,13 @@ require_once 'includes/header.php';
       const setLike  = (liked) => {
         likeBtn.dataset.liked     = liked ? '1' : '0';
         likeIcon.className        = liked ? 'fa-solid fa-heart' : 'fa-regular fa-heart';
-        likeBtn.style.background  = liked ? '#ffeef0' : '';
-        likeBtn.style.borderColor = liked ? '#e74c7c' : '';
-        likeBtn.style.color       = liked ? '#e74c7c' : '';
+        likeBtn.style.background  = liked ? 'rgba(231,76,124,0.3)' : 'rgba(255,255,255,0.12)';
+        likeBtn.style.borderColor = liked ? 'rgba(231,76,124,0.6)' : 'rgba(255,255,255,0.2)';
+        likeBtn.style.color       = liked ? '#ff8fb3' : 'rgba(255,255,255,0.88)';
+        likeIcon.style.color      = liked ? '#ff8fb3' : '';
       };
       setLike(!wasLiked);
-      likeBtn.style.transform = 'scale(1.15)';
+      likeBtn.style.transform = 'scale(1.12)';
       setTimeout(() => likeBtn.style.transform = 'scale(1)', 180);
       try {
         const fd = new FormData();
@@ -361,12 +446,15 @@ require_once 'includes/header.php';
         saveBtn.dataset.saved     = saved ? '1' : '0';
         saveIcon.className        = saved ? 'fa-solid fa-bookmark' : 'fa-regular fa-bookmark';
         saveBtn.title             = saved ? 'Unsave post' : 'Save post';
-        saveBtn.style.background  = saved ? '#e8f5e9' : '';
-        saveBtn.style.borderColor = saved ? 'var(--pistachio)' : '';
-        saveBtn.style.color       = saved ? 'var(--pistachio-dark)' : '';
+        saveBtn.style.background  = saved ? 'rgba(87,173,87,0.3)' : 'rgba(255,255,255,0.12)';
+        saveBtn.style.borderColor = saved ? 'rgba(87,173,87,0.6)' : 'rgba(255,255,255,0.2)';
+        saveBtn.style.color       = saved ? '#7dd87d' : 'rgba(255,255,255,0.88)';
+        saveIcon.style.color      = saved ? '#7dd87d' : '';
+        saveBtn.textContent       = '';
+        saveBtn.insertAdjacentHTML('afterbegin', '<i id="saveIcon" class="fa-' + (saved ? 'solid' : 'regular') + ' fa-bookmark" style="color:' + (saved ? '#7dd87d' : '') + '"></i> ' + (saved ? 'Saved' : 'Save'));
       };
       setSave(!wasSaved);
-      saveBtn.style.transform = 'scale(1.15)';
+      saveBtn.style.transform = 'scale(1.12)';
       setTimeout(() => saveBtn.style.transform = 'scale(1)', 180);
       try {
         const fd = new FormData();
@@ -381,10 +469,6 @@ require_once 'includes/header.php';
   }
 })();
 </script>
-
-  <?php if($post['featured_image']): ?>
-  <img src="<?= UPLOADS_URL . $post['featured_image'] ?>" alt="<?= htmlspecialchars($post['title']) ?>" class="post-featured-image" />
-  <?php endif; ?>
 
   <div class="post-content">
     <?php if ($is_members_only && !$viewer_is_member): ?>

@@ -11,6 +11,13 @@ $conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(20) DEFAU
 $conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified TINYINT(1) DEFAULT 0");
 $user = $conn->query("SELECT * FROM users WHERE id=$uid_p")->fetch_assoc();
 
+// Show prompt if redirected here because username is missing
+$username_required_notice = '';
+if (!empty($_SESSION['flash_set_username'])) {
+    unset($_SESSION['flash_set_username']);
+    $username_required_notice = true;
+}
+
 // Decode any HTML entities previously stored by old sanitize() double-encoding
 if ($user) {
     foreach (['name', 'bio'] as $f) {
@@ -23,15 +30,48 @@ if ($user) {
 $success = '';
 $error = '';
 
+// ── Remove profile photo ──────────────────────────────────────────────
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'remove_photo') {
+    if (verifyCsrf($_POST['csrf_token'] ?? '')) {
+        if (!empty($user['profile_image'])) { @unlink(UPLOADS_DIR . $user['profile_image']); }
+        $conn->query("UPDATE users SET profile_image=NULL WHERE id=$uid_p");
+        $success = 'Profile photo removed successfully.';
+        $user = $conn->query("SELECT * FROM users WHERE id=$uid_p")->fetch_assoc();
+    } else { $error = 'Security token mismatch.'; }
+}
+
+// ── Remove cover image ────────────────────────────────────────────────
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'remove_cover') {
+    if (verifyCsrf($_POST['csrf_token'] ?? '')) {
+        if (!empty($user['cover_image'])) { @unlink(UPLOADS_DIR . $user['cover_image']); }
+        $conn->query("UPDATE users SET cover_image=NULL WHERE id=$uid_p");
+        $success = 'Cover image removed successfully.';
+        $user = $conn->query("SELECT * FROM users WHERE id=$uid_p")->fetch_assoc();
+    } else { $error = 'Security token mismatch.'; }
+}
+
 // ── ALL POST PROCESSING BEFORE header.php (so redirect() can still send headers) ──
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verifyCsrf($_POST['csrf_token'] ?? '')) {
         $error = 'Security token mismatch.';
     } elseif ($_POST['action'] === 'update_profile') {
-        $name  = sanitize($conn, $_POST['name'] ?? '');
-        $bio   = sanitize($conn, $_POST['bio'] ?? '');
-        $phone = sanitize($conn, preg_replace('/[^0-9+\-\s()]/', '', $_POST['phone'] ?? ''));
-        if (strlen($name) < 2) { $error = 'Name too short.'; }
+        $name     = sanitize($conn, $_POST['name'] ?? '');
+        $username = strtolower(trim($_POST['username'] ?? ''));
+        $bio      = sanitize($conn, $_POST['bio'] ?? '');
+        $phone    = sanitize($conn, preg_replace('/[^0-9+\-\s()]/', '', $_POST['phone'] ?? ''));
+
+        // Username validation (mandatory if not yet set; optional change if already set)
+        $username_esc = $conn->real_escape_string($username);
+        $must_set = empty($user['username']); // user has no username yet — must provide one
+        if ($must_set && $username === '') {
+            $error = 'A username is required. Please choose one to continue.';
+        } elseif ($username !== '' && strlen($username) < 3) {
+            $error = 'Username must be at least 3 characters.';
+        } elseif ($username !== '' && !preg_match('/^[a-z][a-z]*[0-9!@#$%^&*_.\-]*$/', $username)) {
+            $error = 'Username must start with a lowercase letter, followed by lowercase letters, then optionally numbers or special characters.';
+        } elseif ($username !== '' && $conn->query("SELECT id FROM users WHERE username='$username_esc' AND id != $uid_p")->num_rows > 0) {
+            $error = 'This username is already taken. Please choose a different one.';
+        } elseif (strlen($name) < 2) { $error = 'Name too short.'; }
         elseif ($phone === '') { $error = 'Mobile number is required.'; }
         elseif (strlen(preg_replace('/\D/', '', $phone)) < 7) { $error = 'Please enter a valid mobile number.'; }
         else {
@@ -86,7 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if ($phone_changed) {
                     // Save all profile fields + mark phone unverified
-                    $conn->query("UPDATE users SET name='$name', bio='$bio', phone='$safe_new_phone', phone_verified=0 $img_sql $cover_sql WHERE id=$uid_p");
+                    $conn->query("UPDATE users SET name='$name', username=IF('$username_esc'='',NULL,'$username_esc'), bio='$bio', phone='$safe_new_phone', phone_verified=0 $img_sql $cover_sql WHERE id=$uid_p");
                     $_SESSION['name'] = $name;
                     // Generate OTP and redirect to verify-phone
                     require_once __DIR__ . '/includes/sms.php';
@@ -111,7 +151,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     redirect(SITE_URL . '/verify-phone.php');
                 } else {
                     // Phone unchanged — save normally
-                    $conn->query("UPDATE users SET name='$name', bio='$bio', phone='$safe_new_phone'$img_sql$cover_sql WHERE id=$uid_p");
+                    $conn->query("UPDATE users SET name='$name', username=IF('$username_esc'='',NULL,'$username_esc'), bio='$bio', phone='$safe_new_phone'$img_sql$cover_sql WHERE id=$uid_p");
                     $_SESSION['name'] = $name;
                     $success = 'Profile updated successfully!';
                     $user = $conn->query("SELECT * FROM users WHERE id=$uid_p")->fetch_assoc();
@@ -180,9 +220,10 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
 ?>
 
 <div class="profile-header">
-  <div class="container">
-    <?php if($success): ?><div class="flash flash-success" style="margin-bottom:20px"><?= $success ?></div><?php endif; ?>
-    <?php if($error): ?><div class="flash flash-error" style="margin-bottom:20px"><?= $error ?></div><?php endif; ?>
+  <!-- Cover image banner -->
+  <div class="profile-cover-banner" style="<?= !empty($user['cover_image']) ? 'background-image:url(' . UPLOADS_URL . htmlspecialchars($user['cover_image']) . ');background-size:cover;background-position:center' : '' ?>">
+  </div>
+  <div class="container" style="padding-top:20px">
     <div class="profile-header-inner">
       <div class="profile-avatar-lg">
         <?php if($user['profile_image']): ?>
@@ -193,6 +234,9 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
       </div>
       <div>
         <h1 class="profile-name"><?= htmlspecialchars($user['name']) ?></h1>
+        <?php if(!empty($user['username'])): ?>
+        <div style="font-size:0.88rem;color:var(--pistachio-dark);font-weight:600;margin-bottom:6px">@<?= htmlspecialchars($user['username']) ?></div>
+        <?php endif; ?>
         <span class="profile-role"><?= ucfirst($user['role']) ?></span>
         <?php if($user['bio']): ?><p class="profile-bio"><?= nl2br(htmlspecialchars($user['bio'])) ?></p><?php endif; ?>
         <?php if($user['role'] === 'subscriber'):
@@ -227,6 +271,33 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
   </div>
 </div>
 
+<?php if($success || $error || $username_required_notice): ?>
+<div style="background:var(--cream);border-bottom:1px solid var(--border);padding:14px 0">
+  <div class="container">
+    <?php if($success): ?>
+    <div style="display:flex;align-items:center;gap:10px;background:#f0fdf4;border:1.5px solid #86efac;border-radius:10px;padding:13px 18px;color:#166534;font-weight:500">
+      <i class="fa-solid fa-circle-check" style="font-size:1.1rem;color:#16a34a;flex-shrink:0"></i>
+      <span><?= htmlspecialchars($success) ?></span>
+    </div>
+    <?php endif; ?>
+    <?php if($error): ?>
+    <div style="display:flex;align-items:center;gap:10px;background:#fef2f2;border:1.5px solid #fca5a5;border-radius:10px;padding:13px 18px;color:#991b1b;font-weight:500">
+      <i class="fa-solid fa-circle-exclamation" style="font-size:1.1rem;color:#dc2626;flex-shrink:0"></i>
+      <span><?= htmlspecialchars($error) ?></span>
+    </div>
+    <?php endif; ?>
+    <?php if($username_required_notice): ?>
+    <div style="display:flex;align-items:center;gap:10px;background:#fefce8;border:1.5px solid #fde047;border-radius:10px;padding:13px 18px;color:#854d0e">
+      <i class="fa-solid fa-triangle-exclamation" style="font-size:1.1rem;color:#ca8a04;flex-shrink:0"></i>
+      <div>
+        <strong>Username required</strong> — Please set a username in the Edit Profile section below to continue using <?= siteName() ?>.
+      </div>
+    </div>
+    <?php endif; ?>
+  </div>
+</div>
+<?php endif; ?>
+
 <section class="section">
   <div class="container">
     <div class="profile-3col">
@@ -238,22 +309,96 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
           <form method="POST" enctype="multipart/form-data">
             <input type="hidden" name="action" value="update_profile">
             <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
+            <!-- ── Profile Photo ──────────────────────────────── -->
             <div class="form-group">
               <label class="form-label">Profile Photo</label>
-              <input type="file" name="profile_image" class="form-input" accept="image/*" />
-              <div style="font-size:0.8rem;color:var(--ink-muted);margin-top:4px">JPG, PNG, GIF up to 2MB</div>
-            </div>
-            <div class="form-group" id="cover">
-              <label class="form-label">Profile Cover Image</label>
-              <?php if(!empty($user['cover_image'])): ?>
-              <div style="margin-bottom:10px;border-radius:10px;overflow:hidden;height:100px;position:relative">
-                <img src="<?= UPLOADS_URL . $user['cover_image'] ?>" style="width:100%;height:100%;object-fit:cover">
-                <span style="position:absolute;bottom:6px;right:8px;background:rgba(0,0,0,0.5);color:#fff;font-size:0.72rem;padding:2px 10px;border-radius:100px">Current cover</span>
+              <?php if(!empty($user['profile_image'])): ?>
+              <div style="display:flex;align-items:center;gap:14px;margin-bottom:12px;padding:12px;background:var(--cream);border-radius:12px;border:1.5px solid var(--border)">
+                <img src="<?= UPLOADS_URL . htmlspecialchars($user['profile_image']) ?>"
+                     style="width:56px;height:56px;border-radius:50%;object-fit:cover;flex-shrink:0;border:2px solid var(--white);box-shadow:0 2px 8px rgba(0,0,0,0.1)" alt="Current photo" />
+                <div style="flex:1;min-width:0">
+                  <div style="font-size:0.82rem;font-weight:600;color:var(--ink);margin-bottom:2px">Current photo</div>
+                  <div style="font-size:0.75rem;color:var(--ink-muted)">Upload a new photo below to replace it</div>
+                </div>
+                <!-- Remove uses formaction — stays inside the main form, no nesting needed -->
+                <button type="submit" name="action" value="remove_photo"
+                  onclick="return confirm('Remove your profile photo?')"
+                  style="display:inline-flex;align-items:center;gap:6px;background:#fff0f0;border:1.5px solid #fca5a5;color:#dc2626;padding:6px 12px;border-radius:8px;font-size:0.8rem;font-weight:600;cursor:pointer;transition:all .15s;flex-shrink:0"
+                  onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='#fff0f0'">
+                  <i class="fa-solid fa-trash-can" style="font-size:0.75rem"></i> Remove
+                </button>
               </div>
               <?php endif; ?>
-              <input type="file" name="cover_image" class="form-input" accept="image/jpeg,image/png,image/webp" />
-              <div style="font-size:0.8rem;color:var(--ink-muted);margin-top:4px">JPG, PNG, WebP up to 4MB. Recommended: 1200×300px</div>
+              <input type="file" name="profile_image" accept="image/jpeg,image/png,image/gif,image/webp" id="profilePhotoInput" style="display:none" />
+              <label for="profilePhotoInput"
+                style="display:inline-flex;align-items:center;gap:8px;padding:8px 18px;border:1.5px dashed var(--border-dark);border-radius:10px;cursor:pointer;font-size:0.85rem;color:var(--ink-muted);transition:all .15s;width:100%;justify-content:center"
+                onmouseover="this.style.borderColor='var(--pistachio)';this.style.color='var(--pistachio-dark)'"
+                onmouseout="this.style.borderColor='var(--border-dark)';this.style.color='var(--ink-muted)'">
+                <i class="fa-solid fa-arrow-up-from-bracket"></i>
+                <span id="profilePhotoLabelText"><?= !empty($user['profile_image']) ? 'Upload new photo' : 'Upload photo' ?></span>
+              </label>
+              <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:6px;text-align:center">JPG, PNG, GIF, WebP — max 2MB</div>
+              <div id="profilePhotoPreview" style="display:none;margin-top:10px;text-align:center">
+                <img id="profilePhotoThumb" style="width:60px;height:60px;border-radius:50%;object-fit:cover;border:2px solid var(--pistachio)" alt="" />
+                <div style="font-size:0.75rem;color:var(--pistachio-dark);margin-top:4px">✓ Ready to upload — click Save Changes below</div>
+              </div>
             </div>
+
+            <!-- ── Cover Image ────────────────────────────────── -->
+            <div class="form-group">
+              <label class="form-label">Profile Cover Image</label>
+              <?php if(!empty($user['cover_image'])): ?>
+              <div style="margin-bottom:12px;border-radius:12px;overflow:hidden;position:relative;border:1.5px solid var(--border)">
+                <img src="<?= UPLOADS_URL . htmlspecialchars($user['cover_image']) ?>"
+                     style="width:100%;height:110px;object-fit:cover;display:block" alt="Current cover" />
+                <div style="position:absolute;bottom:0;left:0;right:0;background:linear-gradient(transparent,rgba(0,0,0,0.65));padding:8px 12px;display:flex;align-items:center;justify-content:space-between">
+                  <span style="color:#fff;font-size:0.75rem;font-weight:600">Current cover</span>
+                  <button type="submit" name="action" value="remove_cover"
+                    onclick="return confirm('Remove your cover image?')"
+                    style="display:inline-flex;align-items:center;gap:5px;background:rgba(220,38,38,0.85);border:none;color:#fff;padding:5px 12px;border-radius:6px;font-size:0.78rem;font-weight:600;cursor:pointer;transition:background .15s"
+                    onmouseover="this.style.background='rgba(220,38,38,1)'" onmouseout="this.style.background='rgba(220,38,38,0.85)'">
+                    <i class="fa-solid fa-trash-can" style="font-size:0.72rem"></i> Remove
+                  </button>
+                </div>
+              </div>
+              <?php endif; ?>
+              <input type="file" name="cover_image" accept="image/jpeg,image/png,image/webp" id="coverImageInput" style="display:none" />
+              <label for="coverImageInput"
+                style="display:inline-flex;align-items:center;gap:8px;padding:8px 18px;border:1.5px dashed var(--border-dark);border-radius:10px;cursor:pointer;font-size:0.85rem;color:var(--ink-muted);transition:all .15s;width:100%;justify-content:center"
+                onmouseover="this.style.borderColor='var(--pistachio)';this.style.color='var(--pistachio-dark)'"
+                onmouseout="this.style.borderColor='var(--border-dark)';this.style.color='var(--ink-muted)'">
+                <i class="fa-solid fa-arrow-up-from-bracket"></i>
+                <span id="coverImageLabelText"><?= !empty($user['cover_image']) ? 'Upload new cover' : 'Upload cover image' ?></span>
+              </label>
+              <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:6px;text-align:center">JPG, PNG, WebP — max 4MB · Recommended: 1200×300px</div>
+              <div id="coverImagePreview" style="display:none;margin-top:10px;border-radius:8px;overflow:hidden">
+                <img id="coverImageThumb" style="width:100%;height:70px;object-fit:cover;display:block;border:1.5px solid var(--pistachio);border-radius:8px" alt="" />
+                <div style="font-size:0.75rem;color:var(--pistachio-dark);margin-top:4px;text-align:center">✓ Ready to upload — click Save Changes below</div>
+              </div>
+            </div>
+
+            <script>
+            document.getElementById('profilePhotoInput').addEventListener('change', function() {
+              var f = this.files[0]; if (!f) return;
+              document.getElementById('profilePhotoLabelText').textContent = f.name.length > 24 ? f.name.slice(0,24)+'…' : f.name;
+              var r = new FileReader();
+              r.onload = function(e) {
+                document.getElementById('profilePhotoThumb').src = e.target.result;
+                document.getElementById('profilePhotoPreview').style.display = 'block';
+              };
+              r.readAsDataURL(f);
+            });
+            document.getElementById('coverImageInput').addEventListener('change', function() {
+              var f = this.files[0]; if (!f) return;
+              document.getElementById('coverImageLabelText').textContent = f.name.length > 24 ? f.name.slice(0,24)+'…' : f.name;
+              var r = new FileReader();
+              r.onload = function(e) {
+                document.getElementById('coverImageThumb').src = e.target.result;
+                document.getElementById('coverImagePreview').style.display = 'block';
+              };
+              r.readAsDataURL(f);
+            });
+            </script>
             <div class="form-group">
               <label class="form-label">Full Name</label>
               <input type="text" name="name" class="form-input" value="<?= htmlspecialchars($user['name']) ?>" required />
@@ -312,11 +457,83 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
               </div>
             </div>
             <div class="form-group">
+              <label class="form-label">Username
+                <?php if(empty($user['username'])): ?>
+                <span style="color:#e53e3e">*</span>
+                <span style="font-size:0.78rem;font-weight:400;color:#92400e"> — required</span>
+                <?php else: ?>
+                <span style="font-size:0.78rem;font-weight:400;color:var(--ink-muted)"> — unique</span>
+                <?php endif; ?>
+              </label>
+              <div style="position:relative">
+                <span style="position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--ink-muted);font-size:0.9rem;pointer-events:none">@</span>
+                <input type="text" name="username" id="prof_username" class="form-input"
+                       placeholder="johnsmith" maxlength="30"
+                       <?= empty($user['username']) ? 'required' : '' ?>
+                       style="padding-left:30px<?= empty($user['username']) ? ';border-color:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,0.12)' : '' ?>"
+                       value="<?= htmlspecialchars($user['username'] ?? '') ?>" />
+              </div>
+              <div class="field-hint" id="prof_hint_username" style="font-size:0.78rem;margin-top:5px;min-height:16px">
+                <?php if (!empty($user['username'])): ?>
+                <span style="color:var(--pistachio-dark)">✓ Current: @<?= htmlspecialchars($user['username']) ?></span>
+                <?php else: ?>
+                <span style="color:#92400e;font-weight:600">⚠ Please set a username to access all features.</span>
+                <?php endif; ?>
+              </div>
+            </div>
+            <div class="form-group">
               <label class="form-label">Bio</label>
               <textarea name="bio" class="form-textarea" rows="4" placeholder="Tell readers about yourself..."><?= htmlspecialchars($user['bio'] ?? '') ?></textarea>
             </div>
             <button type="submit" class="btn btn-primary" style="width:100%">Save Changes</button>
           </form>
+          <script>
+          (function() {
+            var uInput    = document.getElementById('prof_username');
+            var uHint     = document.getElementById('prof_hint_username');
+            var mustSet   = <?= empty($user['username']) ? 'true' : 'false' ?>; // required if no username yet
+            if (!uInput || !uHint) return;
+
+            function validate() {
+              var v = uInput.value.trim().toLowerCase();
+              uInput.value = v;
+
+              if (!v) {
+                if (mustSet) {
+                  uHint.innerHTML = '<span style="color:#e53e3e">Username is required. Please choose one.</span>';
+                  uInput.style.borderColor = '#e53e3e'; uInput.style.boxShadow = '0 0 0 3px rgba(229,62,62,0.12)';
+                } else {
+                  uHint.innerHTML = '<span style="color:var(--ink-muted)">Leave blank to keep your current username.</span>';
+                  uInput.style.borderColor = ''; uInput.style.boxShadow = '';
+                }
+                return;
+              }
+              if (v.length < 3) {
+                uHint.innerHTML = '<span style="color:#e53e3e">Username must be at least 3 characters.</span>';
+                uInput.style.borderColor = '#e53e3e'; uInput.style.boxShadow = '0 0 0 3px rgba(229,62,62,0.12)';
+              } else if (!/^[a-z][a-z]*[0-9!@#$%^&*_.\-]*$/.test(v)) {
+                var msg = !/^[a-z]/.test(v)
+                  ? 'Must start with a lowercase letter (a–z).'
+                  : 'After letters, only numbers or special characters allowed.';
+                uHint.innerHTML = '<span style="color:#e53e3e">' + msg + '</span>';
+                uInput.style.borderColor = '#e53e3e'; uInput.style.boxShadow = '0 0 0 3px rgba(229,62,62,0.12)';
+              } else {
+                uHint.innerHTML = '<span style="color:#16a34a">✓ @' + v + ' — format valid</span>';
+                uInput.style.borderColor = '#16a34a'; uInput.style.boxShadow = '0 0 0 3px rgba(22,163,74,0.12)';
+              }
+            }
+            uInput.addEventListener('input', validate);
+            uInput.addEventListener('blur', validate);
+
+            // Auto-scroll to username field if required and empty
+            if (mustSet && !uInput.value.trim()) {
+              setTimeout(function() {
+                uInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                uInput.focus();
+              }, 400);
+            }
+          })();
+          </script>
         </div>
       </div>
 

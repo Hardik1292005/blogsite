@@ -3,6 +3,20 @@ require_once __DIR__ . '/../config/database.php';
 $page_title = $page_title ?? siteName();
 $current_page = basename($_SERVER['PHP_SELF'], '.php');
 
+// ── Enforce username for existing users ──────────────────────────────
+// If logged in and has no username, redirect to profile to set one
+// (skip on profile.php, login.php, logout.php, verify-phone.php to avoid loops)
+if (isLoggedIn() && !in_array($current_page, ['profile','login','logout','verify-phone','forgot-password'])) {
+    $uid_check = (int)$_SESSION['user_id'];
+    $urow = $conn->query("SELECT username FROM users WHERE id=$uid_check")->fetch_assoc();
+    if ($urow && empty($urow['username'])) {
+        // Flash a message so the user knows why they were redirected
+        $_SESSION['flash_set_username'] = true;
+        header('Location: ' . SITE_URL . '/profile.php');
+        exit;
+    }
+}
+
 // Notification bell for logged-in users
 $user_bell_count = 0;
 if (isLoggedIn()) {
@@ -254,39 +268,90 @@ if (isLoggedIn()) {
   }
 
   function renderResults(data, q) {
-    if (!data.results || data.results.length === 0) {
+    var hasResults = data.results && data.results.length > 0;
+    var hasAuthors = data.authors && data.authors.length > 0;
+
+    if (!hasResults && !hasAuthors) {
       results.innerHTML = '<div style="padding:28px;text-align:center;color:var(--ink-muted)">'
         + '<div style="font-size:1.8rem;margin-bottom:8px">🔍</div>'
-        + '<div style="font-weight:600;margin-bottom:4px;color:var(--ink)">No results for "' + escHtml(q) + '"</div>'
-        + '<div style="font-size:0.82rem">Try different keywords or <a href="<?= SITE_URL ?>/blog.php" style="color:var(--pistachio-dark)">browse all articles</a></div>'
-        + '</div>';
+        + '<div style="font-weight:600;margin-bottom:4px;color:var(--ink)">No results for &ldquo;' + escHtml(q) + '&rdquo;</div>'
+        + '<div style="font-size:0.82rem">Try different keywords or '
+        + '<a href="<?= SITE_URL ?>/search.php?q=' + encodeURIComponent(q) + '" style="color:var(--pistachio-dark)">search full site</a>'
+        + '</div></div>';
       results.style.display = 'block';
       return;
     }
 
     var html = '';
-    data.results.forEach(function(r) {
-      html += '<a href="' + r.url + '" style="display:flex;gap:12px;align-items:center;padding:12px 16px;text-decoration:none;border-bottom:1px solid var(--border,#e8e3da);transition:background .12s" '
-        + 'onmouseover="this.style.background=\'var(--cream,#f5f5f0)\'" onmouseout="this.style.background=\'transparent\'">';
-      html += '<div style="width:48px;height:38px;border-radius:7px;overflow:hidden;flex-shrink:0;background:var(--pistachio-pale,#eaf4e5)">';
-      if (r.image) {
-        html += '<img src="' + r.image + '" style="width:100%;height:100%;object-fit:cover">';
-      } else {
-        html += '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:1.2rem">' + (r.cat_icon || '📄') + '</div>';
-      }
-      html += '</div>';
-      html += '<div style="flex:1;min-width:0">';
-      html += '<div style="font-size:0.88rem;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + hl(r.title, q) + '</div>';
-      html += '<div style="font-size:0.73rem;color:var(--ink-muted);margin-top:2px">';
-      if (r.cat_name) html += '<span style="color:var(--pistachio-dark)">' + r.cat_icon + ' ' + r.cat_name + '</span> · ';
-      html += r.author + ' · ' + r.date;
-      html += '</div></div>';
-      html += '<i class="fa-solid fa-arrow-right" style="color:var(--ink-muted);font-size:0.75rem;flex-shrink:0"></i>';
-      html += '</a>';
-    });
 
-    html += '<a href="<?= SITE_URL ?>/search.php?q=' + encodeURIComponent(q) + '" style="display:block;padding:11px 16px;text-align:center;font-size:0.83rem;font-weight:600;color:var(--pistachio-dark);text-decoration:none;background:var(--cream,#f5f5f0);transition:background .12s" onmouseover="this.style.background=\'var(--pistachio-pale,#eaf4e5)\'" onmouseout="this.style.background=\'var(--cream,#f5f5f0)\'">'
-      + 'See all ' + data.total + ' result' + (data.total !== 1 ? 's' : '') + ' for "' + escHtml(q) + '" →</a>';
+    // ── Author section ────────────────────────────────────────────────
+    if (hasAuthors) {
+      html += '<div style="padding:8px 16px 4px;font-size:0.7rem;font-weight:700;text-transform:uppercase;'
+            + 'letter-spacing:0.09em;color:var(--ink-muted);border-bottom:1px solid var(--border)">Authors</div>';
+      data.authors.forEach(function(a) {
+        html += '<a href="' + a.url + '" style="display:flex;gap:12px;align-items:center;padding:10px 16px;'
+              + 'text-decoration:none;border-bottom:1px solid var(--border);transition:background .12s" '
+              + 'onmouseover="this.style.background=\'var(--cream)\'" onmouseout="this.style.background=\'transparent\'">';
+        // Avatar
+        html += '<div style="width:38px;height:38px;border-radius:50%;overflow:hidden;flex-shrink:0;'
+              + 'background:var(--pistachio);display:flex;align-items:center;justify-content:center;'
+              + 'font-weight:700;color:#fff;font-size:1rem">';
+        if (a.image) {
+          html += '<img src="' + a.image + '" style="width:100%;height:100%;object-fit:cover" alt="">';
+        } else {
+          html += escHtml(a.name.charAt(0).toUpperCase());
+        }
+        html += '</div>';
+        // Info
+        html += '<div style="flex:1;min-width:0">';
+        html += '<div style="font-size:0.88rem;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+              + hl(escHtml(a.name), q) + '</div>';
+        html += '<div style="font-size:0.73rem;margin-top:1px">';
+        if (a.username) {
+          html += '<span style="color:var(--pistachio-dark);font-weight:600">@' + hl(escHtml(a.username), q) + '</span> · ';
+        }
+        html += '<span style="color:var(--ink-muted)">' + a.role + ' · ' + a.posts + ' post' + (a.posts !== 1 ? 's' : '') + '</span>';
+        html += '</div></div>';
+        html += '<i class="fa-solid fa-arrow-right" style="color:var(--ink-muted);font-size:0.75rem;flex-shrink:0"></i>';
+        html += '</a>';
+      });
+    }
+
+    // ── Posts section ─────────────────────────────────────────────────
+    if (hasResults) {
+      html += '<div style="padding:8px 16px 4px;font-size:0.7rem;font-weight:700;text-transform:uppercase;'
+            + 'letter-spacing:0.09em;color:var(--ink-muted);border-bottom:1px solid var(--border)'
+            + (hasAuthors ? ';margin-top:2px' : '') + '">Articles</div>';
+      data.results.forEach(function(r) {
+        html += '<a href="' + r.url + '" style="display:flex;gap:12px;align-items:center;padding:12px 16px;'
+              + 'text-decoration:none;border-bottom:1px solid var(--border);transition:background .12s" '
+              + 'onmouseover="this.style.background=\'var(--cream)\'" onmouseout="this.style.background=\'transparent\'">';
+        html += '<div style="width:48px;height:38px;border-radius:7px;overflow:hidden;flex-shrink:0;background:var(--pistachio-pale)">';
+        if (r.image) {
+          html += '<img src="' + r.image + '" style="width:100%;height:100%;object-fit:cover">';
+        } else {
+          html += '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:1.2rem">'
+                + (r.cat_icon || '📄') + '</div>';
+        }
+        html += '</div>';
+        html += '<div style="flex:1;min-width:0">';
+        html += '<div style="font-size:0.88rem;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'
+              + hl(r.title, q) + '</div>';
+        html += '<div style="font-size:0.73rem;color:var(--ink-muted);margin-top:2px">';
+        if (r.cat_name) html += '<span style="color:var(--pistachio-dark)">' + r.cat_icon + ' ' + r.cat_name + '</span> · ';
+        html += r.author + ' · ' + r.date;
+        html += '</div></div>';
+        html += '<i class="fa-solid fa-arrow-right" style="color:var(--ink-muted);font-size:0.75rem;flex-shrink:0"></i>';
+        html += '</a>';
+      });
+    }
+
+    // ── See all results footer ────────────────────────────────────────
+    html += '<a href="<?= SITE_URL ?>/search.php?q=' + encodeURIComponent(q)
+          + '" style="display:block;padding:11px 16px;text-align:center;font-size:0.83rem;font-weight:600;'
+          + 'color:var(--pistachio-dark);text-decoration:none;background:var(--cream);transition:background .12s" '
+          + 'onmouseover="this.style.background=\'var(--pistachio-pale)\'" onmouseout="this.style.background=\'var(--cream)\'">'
+          + 'See all results for &ldquo;' + escHtml(q) + '&rdquo; →</a>';
 
     results.innerHTML = html;
     results.style.display = 'block';

@@ -233,6 +233,9 @@ require_once 'includes/header.php';
           <h1 class="ap-name"><?= htmlspecialchars($author['name']) ?></h1>
           <span class="ap-role"><?= htmlspecialchars($author['role']) ?></span>
         </div>
+        <?php if(!empty($author['username'])): ?>
+        <div style="font-size:0.88rem;color:var(--pistachio);font-weight:600;margin-bottom:10px;opacity:0.9">@<?= htmlspecialchars($author['username']) ?></div>
+        <?php endif; ?>
 
         <!-- Bio -->
         <?php if(!empty($author['bio'])): ?>

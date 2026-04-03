@@ -14,7 +14,7 @@ $total = $conn->query("SELECT COUNT(*) as c FROM posts WHERE status='published' 
 $total_pages = ceil($total / $per_page);
 
 $posts_q = $conn->query("
-  SELECT p.*, u.name as author_name
+  SELECT p.*, u.name as author_name, u.profile_image as author_img
   FROM posts p LEFT JOIN users u ON p.author_id=u.id
   WHERE p.status='published' AND p.category_id={$cat['id']}
   ORDER BY p.created_at DESC LIMIT $per_page OFFSET $offset
@@ -50,7 +50,18 @@ $icon = !empty($cat['icon']) ? $cat['icon'] : '📁';
           <h3 class="post-card-title"><a href="post.php?slug=<?= $p['slug'] ?>"><?= htmlspecialchars($p['title']) ?></a></h3>
           <p class="post-card-excerpt"><?= htmlspecialchars(substr(strip_tags($p['excerpt']??$p['content']),0,120)) ?>...</p>
           <div class="post-card-footer">
-            <div class="post-card-author"><div class="author-avatar-sm"><?= strtoupper(substr($p['author_name']??'A',0,1)) ?></div><span><?= htmlspecialchars($p['author_name']??'Admin') ?></span><span>·</span><span><?= timeAgo($p['created_at']) ?></span></div>
+            <div class="post-card-author">
+              <div class="author-avatar-sm" style="overflow:hidden;flex-shrink:0">
+                <?php if (!empty($p['author_img'])): ?>
+                  <img src="<?= UPLOADS_URL . htmlspecialchars($p['author_img']) ?>" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block" alt="" />
+                <?php else: ?>
+                  <?= strtoupper(substr($p['author_name'] ?? 'A', 0, 1)) ?>
+                <?php endif; ?>
+              </div>
+              <span><?= htmlspecialchars($p['author_name'] ?? 'Admin') ?></span>
+              <span>·</span>
+              <span><?= timeAgo($p['created_at']) ?></span>
+            </div>
             <span style="font-size:0.82rem;color:var(--ink-faint)">👁 <?= number_format($p['views']) ?></span>
           </div>
         </div>

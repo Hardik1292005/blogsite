@@ -31,11 +31,11 @@ if (strlen($q) >= 2) {
     while ($r = $rq->fetch_assoc()) $post_results[] = $r;
 
     $aq = $conn->query("
-        SELECT u.id, u.name, u.bio, u.profile_image, u.role, COUNT(p.id) as post_count
+        SELECT u.id, u.name, u.username, u.bio, u.profile_image, u.role, COUNT(p.id) as post_count
         FROM users u
         LEFT JOIN posts p ON p.author_id = u.id AND p.status='published'
         WHERE u.is_blocked=0 AND u.role IN ('admin','editor','author')
-          AND (u.name LIKE '$like' OR u.bio LIKE '$like')
+          AND (u.name LIKE '$like' OR u.username LIKE '$like' OR u.bio LIKE '$like')
         GROUP BY u.id ORDER BY post_count DESC LIMIT 6
     ");
     while ($r = $aq->fetch_assoc()) $author_results[] = $r;
@@ -149,6 +149,11 @@ if (strlen($q) >= 2) {
                           white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
                 <?= htmlspecialchars($a['name']) ?>
               </div>
+              <?php if(!empty($a['username'])): ?>
+              <div style="font-size:0.78rem;color:var(--pistachio-dark);font-weight:600;margin:1px 0 2px">
+                @<?= htmlspecialchars($a['username']) ?>
+              </div>
+              <?php endif; ?>
               <div style="font-size:0.78rem;color:var(--ink-muted);
                           text-transform:capitalize;margin:2px 0 5px">
                 <?= htmlspecialchars($a['role']) ?> &middot;

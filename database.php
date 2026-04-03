@@ -32,6 +32,19 @@ if (!$conn->query("SELECT 1 FROM _migrations WHERE name='fix_liked_at_utc'")->nu
         AND liked_at > '2020-01-01 00:00:00'");
     $conn->query("INSERT IGNORE INTO _migrations (name) VALUES ('fix_liked_at_utc')");
 }
+// One-time cleanup: remove duplicate new_application entries from user_notifications
+// (admin_notif_fetch.php reads creator_applications directly — no DB row needed)
+if (!$conn->query("SELECT 1 FROM _migrations WHERE name='remove_dup_new_application_notifs'")->num_rows) {
+    $conn->query("DELETE FROM user_notifications WHERE type='new_application'");
+    $conn->query("INSERT IGNORE INTO _migrations (name) VALUES ('remove_dup_new_application_notifs')");
+}
+
+// Add username column (one-time migration)
+if (!$conn->query("SELECT 1 FROM _migrations WHERE name='add_username_column'")->num_rows) {
+    $conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(50) DEFAULT NULL");
+    $conn->query("ALTER TABLE users ADD UNIQUE INDEX IF NOT EXISTS idx_username (username)");
+    $conn->query("INSERT IGNORE INTO _migrations (name) VALUES ('add_username_column')");
+}
 
 // DO NOT override MySQL session timezone.
 // XAMPP stores all DATETIME values using the system/server timezone.
@@ -179,7 +192,7 @@ function redirect($url) {
     exit;
 }
 function sanitize($conn, $data) {
-    return $conn->real_escape_string(htmlspecialchars(strip_tags(trim($data))));
+    return $conn->real_escape_string(strip_tags(trim($data)));
 }
 function timeAgo($datetime) {
     if (!$datetime || $datetime === '0000-00-00 00:00:00') return '';

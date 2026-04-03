@@ -26,10 +26,25 @@ if ($edit_id) {
 }
 
 $error = '';
+$success = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verifyCsrf($_POST['csrf_token'] ?? '')) {
         $error = 'Security token mismatch.';
+    // ── Remove featured image ─────────────────────────────────────────
+    } elseif (($_POST['action'] ?? '') === 'remove_featured_image' && $edit_id) {
+        $cond = isAdmin() ? "id=$edit_id" : "id=$edit_id AND author_id={$_SESSION['user_id']}";
+        $prow = $conn->query("SELECT featured_image FROM posts WHERE $cond")->fetch_assoc();
+        if ($prow) {
+            if (!empty($prow['featured_image'])) {
+                @unlink(UPLOADS_DIR . $prow['featured_image']);
+            }
+            $conn->query("UPDATE posts SET featured_image=NULL WHERE $cond");
+            $post['featured_image'] = null;
+            $success = 'Featured image removed.';
+            // Refresh post data
+            $post = $conn->query("SELECT * FROM posts WHERE $cond")->fetch_assoc();
+        }
     } else {
         $title        = sanitize($conn, $_POST['title'] ?? '');
         $content      = $_POST['content'] ?? '';
@@ -134,7 +149,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 frameRedirect('posts.php?msg=saved');
             }
         }
-    }
+    } // end main else block
 }
 
 $categories = $conn->query("SELECT id, name FROM categories ORDER BY name");
@@ -312,12 +327,49 @@ if ($edit_id && !$post) {
       <div class="admin-card">
         <div class="admin-card-header"><div class="admin-card-title">Featured Image</div></div>
         <div class="admin-card-body">
+          <?php if($success): ?>
+          <div style="display:flex;align-items:center;gap:8px;background:#f0fdf4;border:1.5px solid #86efac;border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:0.85rem;color:#166534">
+            <i class="fa-solid fa-circle-check" style="color:#16a34a"></i> <?= htmlspecialchars($success) ?>
+          </div>
+          <?php endif; ?>
           <?php if(!empty($post['featured_image'])): ?>
-          <img src="<?= UPLOADS_URL . $post['featured_image'] ?>" style="width:100%;border-radius:8px;margin-bottom:10px" alt="Current image" />
+          <div style="position:relative;margin-bottom:10px">
+            <img src="<?= UPLOADS_URL . $post['featured_image'] ?>" style="width:100%;border-radius:8px;display:block" alt="Current image" />
+            <!-- Remove button — button with name/value inside main form, no nesting needed -->
+            <button type="submit" name="action" value="remove_featured_image"
+              onclick="return confirm('Remove the featured image from this post?')"
+              style="position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;gap:5px;background:rgba(220,38,38,0.88);border:none;color:#fff;padding:6px 12px;border-radius:8px;font-size:0.78rem;font-weight:600;cursor:pointer;transition:background .15s;box-shadow:0 2px 8px rgba(0,0,0,0.25)"
+              onmouseover="this.style.background='rgba(220,38,38,1)'" onmouseout="this.style.background='rgba(220,38,38,0.88)'">
+              <i class="fa-solid fa-trash-can" style="font-size:0.72rem"></i> Remove
+            </button>
+          </div>
           <p style="font-size:0.8rem;color:var(--ink-muted);margin-bottom:12px">Upload new to replace.</p>
           <?php endif; ?>
-          <input type="file" name="featured_image" class="form-input" accept="image/*" />
-          <div class="form-hint">JPG, PNG, GIF, WEBP. Max 5MB.</div>
+          <input type="file" name="featured_image" class="form-input" accept="image/*" id="featuredImageInput" style="display:none" />
+          <label for="featuredImageInput"
+            style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border:1.5px dashed var(--border-dark);border-radius:10px;cursor:pointer;font-size:0.85rem;color:var(--ink-muted);transition:all .15s;width:100%;justify-content:center"
+            onmouseover="this.style.borderColor='var(--pistachio)';this.style.color='var(--pistachio-dark)'"
+            onmouseout="this.style.borderColor='var(--border-dark)';this.style.color='var(--ink-muted)'">
+            <i class="fa-solid fa-arrow-up-from-bracket"></i>
+            <span id="featuredImageLabelText"><?= !empty($post['featured_image']) ? 'Upload new image' : 'Upload image' ?></span>
+          </label>
+          <div class="form-hint" style="text-align:center;margin-top:6px">JPG, PNG, GIF, WEBP. Max 5MB.</div>
+          <div id="featuredImagePreview" style="display:none;margin-top:10px">
+            <img id="featuredImageThumb" style="width:100%;border-radius:8px;display:block;border:2px solid var(--pistachio)" alt="" />
+            <div style="font-size:0.75rem;color:var(--pistachio-dark);margin-top:4px;text-align:center">✓ Ready to upload — click Save / Publish below</div>
+          </div>
+          <script>
+          document.getElementById('featuredImageInput').addEventListener('change', function() {
+            var f = this.files[0]; if (!f) return;
+            document.getElementById('featuredImageLabelText').textContent = f.name.length > 24 ? f.name.slice(0,24)+'…' : f.name;
+            var r = new FileReader();
+            r.onload = function(e) {
+              document.getElementById('featuredImageThumb').src = e.target.result;
+              document.getElementById('featuredImagePreview').style.display = 'block';
+            };
+            r.readAsDataURL(f);
+          });
+          </script>
         </div>
       </div>
     </div>
