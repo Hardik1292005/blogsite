@@ -1,6 +1,10 @@
 <?php
 require_once __DIR__ . '/../config/database.php';
 
+if (function_exists('publishScheduledPosts')) {
+    publishScheduledPosts($conn);
+}
+
 // Auth check
 if (!isLoggedIn() || !isAuthor()) {
     redirect(SITE_URL . '/login.php?redirect=' . urlencode($_SERVER['REQUEST_URI']));
@@ -56,6 +60,16 @@ function adminSafeCount($conn, $sql) {
 }
 }
 
+$notif_types_to_skip = ['post_liked', 'new_like', 'new_comment', 'comment_reply', 'new_newsletter'];
+if (isAdmin()) {
+    // These are sourced from dedicated tables for admins, so skip them in generic unread count.
+    $notif_types_to_skip[] = 'new_message';
+    $notif_types_to_skip[] = 'new_application';
+    $notif_types_to_skip[] = 'new_user';
+}
+$skip_esc = implode("','", array_map([$conn, 'real_escape_string'], $notif_types_to_skip));
+$notif_not_in = $skip_esc ? "AND type NOT IN ('$skip_esc')" : '';
+
 $bell_count = 0;
 if (isAdmin() || isEditor()) {
     $bell_count += adminSafeCount($conn, "SELECT COUNT(*) c FROM comments cm INNER JOIN posts p ON cm.post_id=p.id WHERE cm.status='approved' AND cm.created_at>$ls");
@@ -64,14 +78,15 @@ if (isAdmin() || isEditor()) {
         $bell_count += adminSafeCount($conn, "SELECT COUNT(*) c FROM contact_messages WHERE created_at>$ls");
         $bell_count += adminSafeCount($conn, "SELECT COUNT(*) c FROM creator_applications WHERE applied_at>$ls");
         $bell_count += adminSafeCount($conn, "SELECT COUNT(*) c FROM users WHERE created_at>$ls AND role='subscriber'");
+        $bell_count += adminSafeCount($conn, "SELECT COUNT(*) c FROM newsletter WHERE subscribed_at>$ls");
     }
 } else {
     $bell_count += adminSafeCount($conn, "SELECT COUNT(*) c FROM comments cm INNER JOIN posts p ON cm.post_id=p.id AND p.author_id=$uid WHERE cm.status='approved' AND cm.created_at>$ls");
     $bell_count += adminSafeCount($conn, "SELECT COUNT(*) c FROM post_likes pl INNER JOIN posts p ON pl.post_id=p.id AND p.author_id=$uid WHERE pl.liked_at IS NOT NULL AND pl.liked_at>$ls");
-    $bell_count += adminSafeCount($conn, "SELECT COUNT(*) c FROM user_notifications WHERE user_id=$uid AND type IN ('role_promoted','role_rejected','role_demoted') AND created_at>$ls");
 }
-$conn->query("CREATE TABLE IF NOT EXISTS user_notifications (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, type VARCHAR(50), title VARCHAR(200), message TEXT, is_read TINYINT(1) DEFAULT 0, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, INDEX idx_user(user_id))");
-$bell_count += adminSafeCount($conn, "SELECT COUNT(*) c FROM user_notifications WHERE user_id=$uid AND type='new_follower' AND is_read=0");
+
+// Include unread system notifications (comment likes, account/system events, membership, followers, etc.).
+$bell_count += adminSafeCount($conn, "SELECT COUNT(*) c FROM user_notifications WHERE user_id=$uid AND is_read=0 $notif_not_in");
 
 $pending_comments = 0;
 ?>
@@ -403,34 +418,53 @@ document.addEventListener('DOMContentLoaded', function() {
         // Server sends UTC timestamps; browser's Date.now() is also UTC-based.
         // Remove the 'Z' suffix assumption — let the server offset correct it.
         var _serverNow = Math.floor(Date.now() / 1000);
-        function timeAgo(dt) {
-          // Parse datetime as UTC (append Z), then compare against MySQL server's NOW()
-          var stored = Math.floor(new Date(dt.replace(' ','T') + 'Z').getTime() / 1000);
-          var s = Math.max(0, _serverNow - stored);
-          if (s < 60)    return 'just now';
-          if (s < 3600)  return Math.floor(s/60) + ' min ago';
-          if (s < 86400) return Math.floor(s/3600) + ' hr ago';
-          return Math.floor(s/86400) + ' days ago';
-        }
+       function jsTimeAgo(ts) {
+  var now  = Math.floor(Date.now() / 1000); // fresh UTC seconds every call
+  var diff = Math.max(0, now - ts);
+ 
+  if (diff < 10)          return 'just now';
+  if (diff < 60)          return diff + ' sec ago';
+  if (diff < 3600)        return Math.floor(diff / 60)    + ' min ago';
+  if (diff < 86400)       return Math.floor(diff / 3600)  + ' hr ago';
+  if (diff < 172800)      return 'yesterday';
+  if (diff < 604800)      return Math.floor(diff / 86400)  + ' days ago';
+  if (diff < 2592000)     return Math.floor(diff / 604800) + ' weeks ago';
+  return Math.floor(diff / 2592000) + ' months ago';
+}
 
         // ── Render one item ─────────────────────────────────────────────────
         function renderItem(n) {
-          var bgMap = {
-            comment:'#eef2ff', like:'#fff0f0', message:'#ecfeff',
-            application:'#fffbeb', user:'#f5f3ff', new_follower:'#f0fdf4'
-          };
-          var bg = bgMap[n.type] || '#f9fafb';
-          var href = (n.type === 'new_follower')
-            ? '<?= SITE_URL ?>/admin/activity.php?type=follow'
-            : n.link;
-          return '<a href="' + href + '" class="admin-notif-item admin-notif-type-' + n.type + '" data-notif-href="' + href + '">'
-            + '<div class="admin-notif-icon" style="background:' + bg + '">' + n.icon + '</div>'
-            + '<div class="admin-notif-body">'
-            + '<div class="admin-notif-item-title" style="color:' + n.color + '">' + n.title + '</div>'
-            + '<div class="admin-notif-item-msg">' + n.msg + '</div>'
-          + '<div class="admin-notif-item-time">' + (n.time_ago || timeAgo(n.time)) + '</div>'
-            + '</div></a>';
-        }
+  var bgMap = {
+    comment:'#eef2ff', like:'#fff0f0', comment_like:'#fef3c7', message:'#ecfeff',
+    application:'#fffbeb', user:'#f5f3ff', new_follower:'#f0fdf4'
+  };
+  var bg = bgMap[n.type] || '#f9fafb';
+  // Bell dropdown items should always route to Activity first.
+  var href = '<?= SITE_URL ?>/admin/activity.php';
+ 
+  // time_ago from PHP is always accurate (UTC-based, computed at fetch time).
+  // unix_ts lets us refresh the displayed time on subsequent poll cycles.
+  var timeStr = n.time_ago || (n.unix_ts ? jsTimeAgo(n.unix_ts) : '');
+ 
+  return '<a href="' + href + '" class="admin-notif-item admin-notif-type-' + n.type + '"'
+       + ' data-notif-href="' + href + '"'
+       + (n.unix_ts ? ' data-ts="' + n.unix_ts + '"' : '') + '>'
+       + '<div class="admin-notif-icon" style="background:' + bg + '">' + (n.icon || '📢') + '</div>'
+       + '<div class="admin-notif-body">'
+       + '<div class="admin-notif-item-title" style="color:' + (n.color || '#374151') + '">'
+       + (n.title || '') + '</div>'
+       + '<div class="admin-notif-item-msg">' + (n.msg || n.message || '') + '</div>'
+       + '<div class="admin-notif-item-time" data-ts="' + (n.unix_ts || 0) + '">' + timeStr + '</div>'
+       + '</div></a>';
+}
+ 
+// ── Live-refresh displayed times every 30 s (no server call needed) ─────────
+setInterval(function () {
+  document.querySelectorAll('#adminNotifList .admin-notif-item-time[data-ts]').forEach(function (el) {
+    var ts = parseInt(el.getAttribute('data-ts'), 10);
+    if (ts > 0) el.textContent = jsTimeAgo(ts);
+  });
+}, 30000);
 
         // Mark seen then navigate — WAIT for fetch to finish before navigating
         list.addEventListener('click', function(e) {

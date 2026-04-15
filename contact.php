@@ -12,22 +12,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $subject = sanitize($conn, $_POST['subject'] ?? '');
         $message = sanitize($conn, $_POST['message'] ?? '');
 
-        // If logged in, always use their registered email — ignore submitted email
+        // Hard-enforce 100-char limit server-side (cannot be bypassed)
+        if (mb_strlen($subject) > 100) {
+            $subject = mb_substr($subject, 0, 100);
+        }
+
         if (isLoggedIn()) {
             $user_row = $conn->query("SELECT email, name FROM users WHERE id=".(int)$_SESSION['user_id'])->fetch_assoc();
             $email    = sanitize($conn, $user_row['email'] ?? '');
-            // Pre-fill name from account if not provided
             if (!$name && !empty($user_row['name'])) {
                 $name = sanitize($conn, $user_row['name']);
             }
         } else {
             $email = sanitize($conn, $_POST['email'] ?? '');
         }
+
         if (!$name || !filter_var($email, FILTER_VALIDATE_EMAIL) || !$subject || strlen($message) < 10) {
             $error = 'Please fill in all fields correctly.';
         } else {
             $conn->query("INSERT INTO contact_messages (name, email, subject, message) VALUES ('$name', '$email', '$subject', '$message')");
-            // Notify all admins
             try {
                 require_once __DIR__ . '/includes/notify.php';
                 notifyAdmins($conn, 'new_message',
@@ -107,7 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <h2 style="font-size:1.4rem;margin-bottom:24px">Send a Message</h2>
         <?php if($success): ?><div class="flash flash-success"><?= $success ?></div><?php endif; ?>
         <?php if($error): ?><div class="flash flash-error"><?= $error ?></div><?php endif; ?>
-        <form method="POST">
+        <form method="POST" id="contactForm">
           <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
           <?php
             $prefill_name  = isLoggedIn() ? ($_SESSION['name'] ?? '') : ($_POST['name'] ?? '');
@@ -141,15 +144,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <?php endif; ?>
             </div>
           </div>
+
+          <!-- Subject with 100-char limit and live counter -->
           <div class="form-group">
-            <label class="form-label">Subject *</label>
-            <input type="text" name="subject" class="form-input" placeholder="What's this about?" required value="<?= htmlspecialchars($_POST['subject']??'') ?>" />
+            <label class="form-label" for="subjectInput">
+              Subject *
+              <span style="font-size:0.75rem;font-weight:400;color:var(--ink-faint);margin-left:6px">(max 100 characters)</span>
+            </label>
+            <input
+              type="text"
+              id="subjectInput"
+              name="subject"
+              class="form-input"
+              placeholder="What's this about?"
+              required
+              maxlength="100"
+              autocomplete="off"
+              value="<?= htmlspecialchars(mb_substr($_POST['subject'] ?? '', 0, 100)) ?>"
+              oninput="updateSubjectCounter(this)"
+            />
+            <!-- Live counter -->
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:5px">
+              <span id="subjectError" style="font-size:0.78rem;color:#e74c3c;display:none">
+                ⚠️ Subject cannot exceed 100 characters.
+              </span>
+              <span style="flex:1"></span>
+              <span id="subjectCounter" style="font-size:0.75rem;color:var(--ink-faint);font-variant-numeric:tabular-nums">
+                <span id="subjectCount"><?= mb_strlen($_POST['subject'] ?? '') ?></span>/100
+              </span>
+            </div>
           </div>
+
+          <!-- Message / Description -->
           <div class="form-group">
             <label class="form-label">Message *</label>
-            <textarea name="message" class="form-textarea" rows="6" placeholder="Tell us more..." required><?= htmlspecialchars($_POST['message']??'') ?></textarea>
+            <textarea
+              id="messageInput"
+              name="message"
+              class="form-textarea"
+              rows="6"
+              placeholder="Tell us more..."
+              required
+              style="word-break:break-word;overflow-wrap:anywhere;resize:vertical"
+            ><?= htmlspecialchars($_POST['message'] ?? '') ?></textarea>
+            <p style="font-size:0.75rem;color:var(--ink-faint);margin-top:5px">
+              Your full message will be delivered to the admin. Long messages will be displayed in multiple lines.
+            </p>
           </div>
-          <button type="submit" class="btn btn-primary btn-lg" style="width:100%">
+
+          <button type="submit" id="contactSubmitBtn" class="btn btn-primary btn-lg" style="width:100%">
             <i class="fa-solid fa-paper-plane"></i> Send Message
           </button>
         </form>
@@ -157,5 +200,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </div>
   </div>
 </section>
+
+<script>
+// ── Subject character counter ────────────────────────────────────────────────
+function updateSubjectCounter(input) {
+    var len      = input.value.length;
+    var counter  = document.getElementById('subjectCount');
+    var errMsg   = document.getElementById('subjectError');
+    var counterW = document.getElementById('subjectCounter');
+
+    if (counter) counter.textContent = len;
+
+    if (len >= 100) {
+        if (counterW) counterW.style.color = '#e74c3c';
+        if (errMsg)   errMsg.style.display = 'inline';
+        // Enforce hard limit: trim to 100 chars
+        if (len > 100) input.value = input.value.substring(0, 100);
+    } else if (len >= 80) {
+        if (counterW) counterW.style.color = '#f59e0b'; // amber warning
+        if (errMsg)   errMsg.style.display = 'none';
+    } else {
+        if (counterW) counterW.style.color = 'var(--ink-faint)';
+        if (errMsg)   errMsg.style.display = 'none';
+    }
+}
+
+// ── Form submit validation ───────────────────────────────────────────────────
+document.getElementById('contactForm').addEventListener('submit', function(e) {
+    var subjectInput = document.getElementById('subjectInput');
+    if (subjectInput && subjectInput.value.length > 100) {
+        subjectInput.value = subjectInput.value.substring(0, 100);
+    }
+
+    var messageInput = document.getElementById('messageInput');
+    if (messageInput && messageInput.value.trim().length < 10) {
+        e.preventDefault();
+        messageInput.focus();
+        messageInput.style.borderColor = '#e74c3c';
+        messageInput.style.boxShadow = '0 0 0 3px rgba(231,62,62,0.15)';
+        setTimeout(function() {
+            messageInput.style.borderColor = '';
+            messageInput.style.boxShadow = '';
+        }, 3000);
+    }
+});
+
+// Run counter on page load (in case of back-navigation with prefilled value)
+(function() {
+    var s = document.getElementById('subjectInput');
+    if (s && s.value) updateSubjectCounter(s);
+})();
+</script>
 
 <?php require_once 'includes/footer.php'; ?>

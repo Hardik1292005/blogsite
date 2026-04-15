@@ -100,8 +100,6 @@ if (strlen($q) >= 2) {
       <!-- ══ AUTHORS ══════════════════════════════════════════ -->
       <?php if(!empty($author_results)): ?>
       <div style="margin-bottom:52px">
-
-        <!-- Section label -->
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:20px">
           <span style="background:var(--pistachio-pale);color:var(--pistachio-dark);
                        padding:5px 15px;border-radius:50px;font-size:0.82rem;font-weight:700;
@@ -112,38 +110,26 @@ if (strlen($q) >= 2) {
             <?= count($author_results) ?> found
           </span>
         </div>
-
-        <!-- Author cards grid -->
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px">
           <?php foreach($author_results as $a): ?>
           <a href="<?= SITE_URL ?>/author.php?id=<?= (int)$a['id'] ?>"
-             style="display:flex;align-items:center;gap:14px;
-                    padding:16px 18px;
-                    background:var(--white);
-                    border:1.5px solid var(--border);
-                    border-radius:14px;
-                    text-decoration:none;
-                    transition:border-color .15s,box-shadow .15s"
+             style="display:flex;align-items:center;gap:14px;padding:16px 18px;
+                    background:var(--white);border:1.5px solid var(--border);border-radius:14px;
+                    text-decoration:none;transition:border-color .15s,box-shadow .15s"
              onmouseover="this.style.borderColor='var(--pistachio-dark)';this.style.boxShadow='0 4px 16px rgba(0,0,0,0.08)'"
              onmouseout="this.style.borderColor='var(--border)';this.style.boxShadow='none'">
-
-            <!-- Avatar -->
             <?php if(!empty($a['profile_image'])): ?>
             <img src="<?= UPLOADS_URL . $a['profile_image'] ?>"
                  alt="<?= htmlspecialchars($a['name']) ?>"
                  style="width:52px;height:52px;border-radius:50%;object-fit:cover;
                         border:2px solid var(--pistachio-pale);flex-shrink:0">
             <?php else: ?>
-            <div style="width:52px;height:52px;border-radius:50%;
-                        background:var(--pistachio);color:#fff;
+            <div style="width:52px;height:52px;border-radius:50%;background:var(--pistachio);color:#fff;
                         display:flex;align-items:center;justify-content:center;
-                        font-size:1.3rem;font-weight:700;flex-shrink:0;
-                        font-family:var(--font-display)">
+                        font-size:1.3rem;font-weight:700;flex-shrink:0;font-family:var(--font-display)">
               <?= strtoupper(substr($a['name'], 0, 1)) ?>
             </div>
             <?php endif; ?>
-
-            <!-- Info -->
             <div style="min-width:0;flex:1">
               <div style="font-weight:700;font-size:0.95rem;color:var(--ink);
                           white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
@@ -154,8 +140,7 @@ if (strlen($q) >= 2) {
                 @<?= htmlspecialchars($a['username']) ?>
               </div>
               <?php endif; ?>
-              <div style="font-size:0.78rem;color:var(--ink-muted);
-                          text-transform:capitalize;margin:2px 0 5px">
+              <div style="font-size:0.78rem;color:var(--ink-muted);text-transform:capitalize;margin:2px 0 5px">
                 <?= htmlspecialchars($a['role']) ?> &middot;
                 <?= (int)$a['post_count'] ?> post<?= $a['post_count'] != 1 ? 's' : '' ?>
               </div>
@@ -167,18 +152,14 @@ if (strlen($q) >= 2) {
               </div>
               <?php endif; ?>
             </div>
-
-          </a><!-- end author card -->
+          </a>
           <?php endforeach; ?>
         </div>
-
       </div>
       <?php endif; ?>
 
       <!-- ══ ARTICLES ═════════════════════════════════════════ -->
       <?php if(!empty($post_results)): ?>
-
-        <!-- Section label -->
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:20px">
           <span style="background:var(--pistachio-pale);color:var(--pistachio-dark);
                        padding:5px 15px;border-radius:50px;font-size:0.82rem;font-weight:700;
@@ -189,8 +170,6 @@ if (strlen($q) >= 2) {
             <?= number_format($total_posts) ?> found
           </span>
         </div>
-
-        <!-- Structured list layout -->
         <div style="display:flex;flex-direction:column;gap:0;border:1.5px solid var(--border);border-radius:16px;overflow:hidden;background:var(--white)">
           <?php foreach($post_results as $i => $post): ?>
           <a href="post.php?slug=<?= $post['slug'] ?>"
@@ -199,13 +178,10 @@ if (strlen($q) >= 2) {
                     <?= $i > 0 ? 'border-top:1px solid var(--border)' : '' ?>"
              onmouseover="this.style.background='var(--cream)'"
              onmouseout="this.style.background='var(--white)'">
-
-            <!-- Thumbnail -->
             <div style="width:88px;height:66px;border-radius:10px;overflow:hidden;flex-shrink:0;background:var(--pistachio-pale)">
               <?php if(!empty($post['featured_image'])): ?>
               <img src="<?= UPLOADS_URL . $post['featured_image'] ?>"
-                   alt="<?= htmlspecialchars($post['title']) ?>"
-                   loading="lazy"
+                   alt="<?= htmlspecialchars($post['title']) ?>" loading="lazy"
                    style="width:100%;height:100%;object-fit:cover">
               <?php else: ?>
               <div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:1.5rem">
@@ -213,10 +189,7 @@ if (strlen($q) >= 2) {
               </div>
               <?php endif; ?>
             </div>
-
-            <!-- Content -->
             <div style="flex:1;min-width:0">
-              <!-- Category + reading time -->
               <div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">
                 <?php if(!empty($post['cat_name'])): ?>
                 <span style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--pistachio-dark)">
@@ -226,22 +199,16 @@ if (strlen($q) >= 2) {
                 <?php endif; ?>
                 <span style="font-size:0.72rem;color:var(--ink-muted)"><?= readingTime($post['content']) ?></span>
               </div>
-
-              <!-- Title -->
               <div style="font-size:0.97rem;font-weight:700;color:var(--ink);line-height:1.35;
                            margin-bottom:5px;overflow:hidden;display:-webkit-box;
                            -webkit-line-clamp:1;-webkit-box-orient:vertical">
                 <?= htmlspecialchars($post['title']) ?>
               </div>
-
-              <!-- Excerpt -->
               <div style="font-size:0.82rem;color:var(--ink-muted);line-height:1.5;
                            overflow:hidden;display:-webkit-box;
                            -webkit-line-clamp:1;-webkit-box-orient:vertical;margin-bottom:8px">
                 <?= htmlspecialchars(substr(strip_tags($post['excerpt'] ?? $post['content']), 0, 160)) ?>
               </div>
-
-              <!-- Author + date + views -->
               <div style="display:flex;align-items:center;gap:8px;font-size:0.78rem;color:var(--ink-muted)">
                 <?php if(!empty($post['author_img'])): ?>
                 <img src="<?= UPLOADS_URL . $post['author_img'] ?>"
@@ -260,20 +227,15 @@ if (strlen($q) >= 2) {
                 <span>👁 <?= number_format($post['views']) ?></span>
               </div>
             </div>
-
-            <!-- Arrow -->
             <i class="fa-solid fa-chevron-right" style="color:var(--border-dark);font-size:0.8rem;flex-shrink:0"></i>
-
           </a>
           <?php endforeach; ?>
         </div>
-
         <?php if($total_posts > 20): ?>
         <div style="text-align:center;margin-top:20px">
           <a href="blog.php" class="btn btn-outline btn-sm">Browse all articles →</a>
         </div>
         <?php endif; ?>
-
       <?php endif; ?>
 
     <?php endif; ?>
@@ -289,6 +251,11 @@ if (strlen($q) >= 2) {
 
   if (!input) return;
 
+  /* KEY FIX: prevent input blur when the user clicks inside the results panel.
+     mousedown fires before blur — preventDefault() stops the focus change,
+     so the result link's click event fires normally on the first click. */
+  results.addEventListener('mousedown', function(e) { e.preventDefault(); });
+
   input.addEventListener('input', function() {
     var q = input.value.trim();
     if (q.length < 2) {
@@ -302,9 +269,10 @@ if (strlen($q) >= 2) {
     timer = setTimeout(function() { doSearch(q); }, 280);
   });
 
-  // Close on outside click
+  /* Close on outside click */
   document.addEventListener('click', function(e) {
-    if (!input.contains(e.target) && !results.contains(e.target)) results.style.display = 'none';
+    if (!input.contains(e.target) && !results.contains(e.target))
+      results.style.display = 'none';
   });
 
   function doSearch(q) {
@@ -325,7 +293,7 @@ if (strlen($q) >= 2) {
     if (!data.results || data.results.length === 0) {
       results.innerHTML = '<div style="padding:24px;text-align:center;color:var(--ink-muted)">'
         + '<div style="font-size:1.6rem;margin-bottom:8px">🔍</div>'
-        + '<div style="font-weight:600;color:var(--ink);margin-bottom:4px">No results for "' + escHtml(q) + '"</div>'
+        + '<div style="font-weight:600;color:var(--ink);margin-bottom:4px">No results for &ldquo;' + escHtml(q) + '&rdquo;</div>'
         + '<div style="font-size:0.82rem">Try different keywords</div></div>';
       results.style.display = 'block'; return;
     }
@@ -345,7 +313,7 @@ if (strlen($q) >= 2) {
     });
     html += '<a href="search.php?q=' + encodeURIComponent(q) + '" style="display:block;padding:10px 14px;text-align:center;font-size:0.82rem;font-weight:600;color:var(--pistachio-dark);text-decoration:none;background:var(--cream);transition:background .12s" '
       + 'onmouseover="this.style.background=\'var(--pistachio-pale)\'" onmouseout="this.style.background=\'var(--cream)\'">'
-      + 'Search all ' + data.total + ' result' + (data.total !== 1 ? 's' : '') + ' for "' + escHtml(q) + '" →</a>';
+      + 'Search all ' + data.total + ' result' + (data.total !== 1 ? 's' : '') + ' for &ldquo;' + escHtml(q) + '&rdquo; →</a>';
     results.innerHTML = html;
     results.style.display = 'block';
   }

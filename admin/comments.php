@@ -48,7 +48,7 @@ if (isset($_GET['delete'])) {
 require_once __DIR__ . '/header.php';
 
 $msg           = $_GET['msg'] ?? '';
-$active_tab    = ($is_author_only && ($_GET['tab'] ?? 'all') === 'mine') ? 'mine' : 'all';
+$active_tab    = $is_author_only ? 'mine' : (($_GET['tab'] ?? 'all') === 'mine' ? 'mine' : 'all');
 $status_filter = in_array($_GET['status'] ?? '', ['approved','rejected']) ? $_GET['status'] : 'approved';
 $per_page = 20; $page = max(1,(int)($_GET['page']??1)); $offset = ($page-1)*$per_page;
 
@@ -77,7 +77,7 @@ $counts        = ($active_tab==='mine') ? $mine_counts   : $all_counts;
   <h1 class="admin-page-title">Comments</h1>
 </div>
 
-<?php if($is_author_only): ?>
+<?php if(!$is_author_only): ?>
 <div style="display:flex;gap:0;border-bottom:2px solid var(--border);margin-bottom:24px">
   <a href="?tab=all&status=<?= $status_filter ?>" style="padding:10px 24px;font-size:0.9rem;font-weight:600;border-bottom:3px solid <?= $active_tab==='all'?'var(--pistachio)':'transparent' ?>;color:<?= $active_tab==='all'?'var(--pistachio-dark)':'var(--ink-muted)' ?>;text-decoration:none;margin-bottom:-2px">💬 All Comments</a>
   <a href="?tab=mine&status=<?= $status_filter ?>" style="padding:10px 24px;font-size:0.9rem;font-weight:600;border-bottom:3px solid <?= $active_tab==='mine'?'var(--pistachio)':'transparent' ?>;color:<?= $active_tab==='mine'?'var(--pistachio-dark)':'var(--ink-muted)' ?>;text-decoration:none;margin-bottom:-2px">✏️ My Posts' Comments</a>
@@ -141,7 +141,11 @@ $counts        = ($active_tab==='mine') ? $mine_counts   : $all_counts;
               </div>
             </div>
           </td>
-          <td style="max-width:280px"><p style="font-size:0.9rem;color:var(--ink);margin-bottom:0;line-height:1.5"><?= nl2br(htmlspecialchars($c['comment'])) ?></p></td>
+          <td style="max-width:260px;word-break:break-word;overflow-wrap:anywhere">
+  <p style="font-size:0.9rem;color:var(--ink);margin-bottom:0;line-height:1.5;word-break:break-word;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden" title="<?= htmlspecialchars($c['comment']) ?>">
+    <?= nl2br(htmlspecialchars($c['comment'])) ?>
+  </p>
+</td>
           <td>
             <?php if($c['slug']&&$c['post_title']): ?>
             <a href="<?= SITE_URL ?>/post.php?slug=<?= $c['slug'] ?>" target="_blank" style="font-size:0.85rem;color:var(--pistachio-dark);max-width:160px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><?= htmlspecialchars($c['post_title']) ?></a>

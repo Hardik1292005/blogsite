@@ -38,12 +38,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'send_
         if (!$nl_subject || !$nl_body) {
             $send_result = ['ok'=>false,'error'=>'Subject and body are required.'];
         } else {
+            // Initialise counters BEFORE passing by reference so they are
+            // always valid integers even if newsletterBroadcast() fails early.
+            $sent   = 0;
+            $failed = 0;
+
             $html_email = emailTemplate($nl_subject, $nl_body);
             newsletterBroadcast($conn, $nl_subject, $html_email, $sent, $failed);
-            $conn->query("CREATE TABLE IF NOT EXISTS newsletter_sends (id INT AUTO_INCREMENT PRIMARY KEY, post_id INT DEFAULT NULL, subject VARCHAR(255), sent_count INT DEFAULT 0, failed_count INT DEFAULT 0, sent_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
-            $subj_e = $conn->real_escape_string($nl_subject);
-            $conn->query("INSERT INTO newsletter_sends (subject, sent_count, failed_count) VALUES ('$subj_e', $sent, $failed)");
-            $send_result = ['ok'=>true,'sent'=>$sent,'failed'=>$failed];
+
+            // Ensure table exists (safe on every environment).
+            $conn->query("CREATE TABLE IF NOT EXISTS newsletter_sends (
+                id           INT AUTO_INCREMENT PRIMARY KEY,
+                post_id      INT          DEFAULT NULL,
+                subject      VARCHAR(255) NOT NULL,
+                sent_count   INT          DEFAULT 0,
+                failed_count INT          DEFAULT 0,
+                sent_at      DATETIME     DEFAULT CURRENT_TIMESTAMP
+            )");
+
+            // Use a prepared statement to log the manual send with post_id = NULL.
+            // This distinguishes manual sends from auto-sends (which supply a post_id).
+            $stmt = $conn->prepare(
+                "INSERT INTO newsletter_sends (post_id, subject, sent_count, failed_count)
+                 VALUES (NULL, ?, ?, ?)"
+            );
+
+            $log_error = null;
+            if ($stmt) {
+                $stmt->bind_param('sii', $nl_subject, $sent, $failed);
+                if (!$stmt->execute()) {
+                    $log_error = $stmt->error;
+                }
+                $stmt->close();
+            } else {
+                // Fallback: raw query (older MySQL / missing prepare support).
+                $subj_e  = $conn->real_escape_string($nl_subject);
+                $log_ok  = $conn->query(
+                    "INSERT INTO newsletter_sends (post_id, subject, sent_count, failed_count)
+                     VALUES (NULL, '$subj_e', $sent, $failed)"
+                );
+                $log_error = $log_ok ? null : $conn->error;
+            }
+
+            $send_result = [
+                'ok'        => true,
+                'sent'      => $sent,
+                'failed'    => $failed,
+                'log_error' => $log_error,
+            ];
         }
     }
 }
@@ -162,6 +204,11 @@ require_once __DIR__ . '/header.php';
     <div>Delivered to <strong><?= $send_result['sent'] ?></strong> subscriber<?= $send_result['sent']!=1?'s':'' ?>.
     <?= $send_result['failed']>0 ? '<span class="nl-failed">'.$send_result['failed'].' failed.</span>' : '' ?>
     </div>
+    <?php if (!empty($send_result['log_error'])): ?>
+    <div style="margin-top:8px;font-size:0.82rem;color:#92400e;background:#fffbeb;border:1px solid #f59e0b;border-radius:6px;padding:8px 12px">
+      ⚠️ <strong>Send history not saved:</strong> <?= htmlspecialchars($send_result['log_error']) ?>
+    </div>
+    <?php endif; ?>
   </div>
   <?php else: ?>
   <div class="nl-banner nl-banner-error">
@@ -177,9 +224,21 @@ require_once __DIR__ . '/header.php';
       <form method="POST">
         <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
         <input type="hidden" name="action" value="send_newsletter">
-        <div class="form-group">
-          <label class="form-label">Subject Line</label>
-          <input type="text" name="nl_subject" class="form-input" placeholder="e.g. 📰 New post: Our latest article" required>
+         <div class="form-group">
+          <label class="form-label" style="display:flex;align-items:center;justify-content:space-between">
+            <span>Subject Line</span>
+            <span id="cnt_subject" style="font-size:0.76rem;font-weight:600;color:var(--ink-muted);font-family:var(--font-mono)">0/100</span>
+          </label>
+          <input type="text" name="nl_subject" id="nl_subject" class="form-input"
+            placeholder="e.g. 📰 New post: Our latest article"
+            maxlength="100" required
+            oninput="
+              var l=this.value.length,c=document.getElementById('cnt_subject');
+              c.textContent=l+'/100';
+              c.style.color=l>=100?'#e53e3e':l>=85?'#e65100':'var(--ink-muted)';
+              c.style.fontWeight=l>=100?'800':'600';
+            ">
+          <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:4px">Max 100 characters</div>
         </div>
         <div class="form-group">
           <label class="form-label">Email Body</label>
@@ -204,10 +263,14 @@ require_once __DIR__ . '/header.php';
       <div class="admin-card-body" style="display:flex;flex-direction:column;gap:8px">
         <?php $recent=$conn->query("SELECT title,slug,excerpt FROM posts WHERE status='published' ORDER BY created_at DESC LIMIT 6");
         $has=false; while($rp=$recent->fetch_assoc()): $has=true; ?>
-        <button type="button" onclick='insertPost(<?= json_encode($rp,JSON_HEX_APOS) ?>)'
-          style="text-align:left;background:var(--cream);border:1px solid var(--border);border-radius:8px;padding:10px 14px;cursor:pointer;font-size:0.82rem;color:var(--ink);transition:background .15s"
-          onmouseover="this.style.background='#e8f5e8'" onmouseout="this.style.background='var(--cream)'">
-          📄 <?= htmlspecialchars(mb_substr($rp['title'],0,48)) ?>
+       <button type="button" onclick='insertPost(<?= json_encode($rp,JSON_HEX_APOS) ?>)'
+          style="text-align:left;background:var(--cream);border:1px solid var(--border);
+                 border-radius:8px;padding:10px 14px;cursor:pointer;font-size:0.82rem;
+                 color:var(--ink);transition:background .15s;width:100%;
+                 white-space:normal;word-break:break-word;overflow-wrap:anywhere;
+                 line-height:1.45;display:block"
+           onmouseover="this.style.background='var(--pistachio-pale)';this.style.borderColor='var(--pistachio)'"
+          onmouseout="this.style.background='var(--cream)';this.style.borderColor='var(--border)'">          📄 <?= htmlspecialchars($rp['title']) ?>
         </button>
         <?php endwhile; if(!$has): ?>
         <div style="color:var(--ink-muted);font-size:0.85rem">No published posts yet.</div>
@@ -269,22 +332,93 @@ require_once __DIR__ . '/header.php';
       <strong>📧 Email Preview</strong>
       <button onclick="document.getElementById('previewModal').style.display='none'" style="background:none;border:none;font-size:1.4rem;cursor:pointer;color:#6b7280;line-height:1">×</button>
     </div>
-    <iframe id="previewFrame" style="width:100%;height:620px;border:none"></iframe>
-  </div>
+     <iframe id="previewFrame" style="width:100%;height:620px;border:none;overflow-x:hidden"></iframe>  </div>
 </div>
 
 <script>
 function insertPost(post) {
-  var ta = document.getElementById('nl_body');
+  var ta  = document.getElementById('nl_body');
   var url = '<?= SITE_URL ?>/post.php?slug=' + encodeURIComponent(post.slug);
-  ta.value += '\n<h2 style="font-size:20px;color:#111;margin:24px 0 8px">' + post.title + '</h2>'
-    + (post.excerpt ? '<p style="color:#6b7280;font-size:14px;line-height:1.7;margin:0 0 12px">' + post.excerpt + '</p>' : '')
-    + '<a href="' + url + '" style="display:inline-block;background:#4a7a4a;color:#fff;padding:10px 24px;border-radius:100px;font-size:14px;font-weight:600;text-decoration:none">Read More →</a>\n<hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0">\n';
+  /*
+   * href is kept so the button looks realistic in the preview,
+   * but onclick="return false" blocks any navigation attempt.
+   */
+  ta.value +=
+    '\n<h2 style="font-size:20px;color:#111;margin:24px 0 8px">' + post.title + '</h2>'
+    + (post.excerpt
+        ? '<p style="color:#6b7280;font-size:14px;line-height:1.7;margin:0 0 12px">' + post.excerpt + '</p>'
+        : '')
+    + '<a href="' + url + '" onclick="return false"'
+    + ' style="display:inline-block;background:#4a7a4a;color:#fff;padding:10px 24px;'
+    + 'border-radius:100px;font-size:14px;font-weight:600;text-decoration:none;cursor:default">'
+    + 'Read More \u2192</a>\n'
+    + '<hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0">\n';
   ta.focus();
 }
+
 function previewEmail() {
   var body = document.getElementById('nl_body').value;
-  var html = '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body style="margin:0;padding:0;background:#f0f2f0;font-family:Helvetica,Arial,sans-serif"><table width="100%" cellpadding="0" cellspacing="0" style="background:#f0f2f0;padding:40px 0"><tr><td align="center" style="padding:0 16px"><table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%"><tr><td style="background:#1e3a1e;border-radius:12px 12px 0 0;padding:32px 40px;text-align:center"><span style="color:#fff;font-size:22px;font-weight:700">● <?= addslashes(siteName()) ?></span></td></tr><tr><td style="background:#fff;padding:44px 48px;border:1px solid #e2e8e2;border-top:none">' + body + '</td></tr><tr><td style="background:#f8faf8;padding:24px 48px;border:1px solid #e2e8e2;border-top:none;border-radius:0 0 12px 12px;text-align:center"><p style="margin:0;font-size:13px;color:#6b7280">© <?= date('Y') ?> <?= addslashes(siteName()) ?>. All rights reserved.</p><p style="margin:8px 0 0;font-size:12px;color:#9ca3af">Don\'t want these emails? <a href="#" style="color:#6b7280">Unsubscribe</a></p></td></tr></table></td></tr></table></body></html>';
+
+  /*
+   * guardScript is injected into the iframe's <head>.
+   * It captures ALL click and submit events at the document level (capture phase),
+   * calling preventDefault() + stopImmediatePropagation() before any handler runs.
+   * This makes every link and button in the preview completely inert —
+   * visual-only, no navigation, no form submission.
+   * A small injected <style> also sets cursor:default on interactive elements
+   * so they don't show a pointer hand that implies clickability.
+   */
+  var guardScript = [
+    '<script>',
+    '(function(){',
+    '  function lock(e){e.preventDefault();e.stopImmediatePropagation();}',
+    '  document.addEventListener("click",  lock, true);',
+    '  document.addEventListener("submit", lock, true);',
+    '  document.addEventListener("DOMContentLoaded",function(){',
+    '    var s=document.createElement("style");',
+     '    s.textContent="a,button,input[type=submit],input[type=button]"',
+    '      +"{cursor:default!important;pointer-events:auto!important}"',
+    '      +"body,td,p,div{word-break:break-word!important;overflow-wrap:anywhere!important;white-space:pre-wrap!important}";',
+    '    document.head.appendChild(s);',
+    '  });',
+    '})();',
+    '<\/script>'
+  ].join('');
+
+  var html =
+    '<!DOCTYPE html><html><head><meta charset="UTF-8">'
+    + guardScript
+    + '</head>'
+    + '<body style="margin:0;padding:0;background:#f0f2f0;font-family:Helvetica,Arial,sans-serif">'
+    + '<table width="100%" cellpadding="0" cellspacing="0" style="background:#f0f2f0;padding:40px 0">'
+    + '<tr><td align="center" style="padding:0 16px">'
+    + '<table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%">'
+
+    /* ── Header ── */
+    + '<tr><td style="background:#1e3a1e;border-radius:12px 12px 0 0;padding:32px 40px;text-align:center">'
+    + '<span style="color:#fff;font-size:22px;font-weight:700">\u25cf <?= addslashes(siteName()) ?></span>'
+    + '</td></tr>'
+
+    /* ── Body ── */
+    + '<tr><td style="background:#fff;padding:44px 48px;border:1px solid #e2e8e2;border-top:none;'
+    + 'word-break:break-word;overflow-wrap:anywhere;white-space:pre-wrap;'
+    + 'font-size:15px;line-height:1.7;color:#1a1a1a;max-width:600px">'
+    + body
+    + '</td></tr>'
+
+    /* ── Footer ── */
+    + '<tr><td style="background:#f8faf8;padding:24px 48px;border:1px solid #e2e8e2;border-top:none;'
+    + 'border-radius:0 0 12px 12px;text-align:center">'
+    + '<p style="margin:0;font-size:13px;color:#6b7280">'
+    + '\u00a9 <?= date('Y') ?> <?= addslashes(siteName()) ?>. All rights reserved.</p>'
+    + '<p style="margin:8px 0 0;font-size:12px;color:#9ca3af">'
+    + "Don\u2019t want these emails? "
+    + '<a href="#" style="color:#6b7280">Unsubscribe</a>'
+    + '</p></td></tr>'
+
+    + '</table></td></tr></table>'
+    + '</body></html>';
+
   document.getElementById('previewFrame').srcdoc = html;
   document.getElementById('previewModal').style.display = 'block';
 }

@@ -44,8 +44,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'send_
         $safe   = $conn->real_escape_string($ten);
         $raw_s  = $conn->real_escape_string($raw);
 
-        if (strlen($digits) < 7) {
-            $error = 'Please enter a valid mobile number.';
+        if (strlen($ten) !== 10) {
+            $error = 'Please enter a valid 10-digit mobile number.';
         } else {
             // Uniqueness check — is this number already used by someone else?
             $dup = $conn->query("SELECT id FROM users WHERE id != $uid AND phone IS NOT NULL AND phone != ''
@@ -207,6 +207,10 @@ $step = in_array($step, ['enter','verify','done']) ? $step : ($_SESSION['vp_step
   /* ── Benefit banner ── */
   .benefit-bar{display:flex;align-items:flex-start;gap:10px;background:var(--pistachio-pale,#eaf4e5);border:1px solid #c6e0b8;border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:.83rem;color:var(--ink,#1a1a1a)}
   .benefit-bar i{color:var(--pistachio-dark,#4a7c59);font-size:1rem;margin-top:2px;flex-shrink:0}
+  /* ── Mobile hint text ── */
+  .mobile-hint{font-size:0.78rem;color:var(--ink-muted,#6b7280);margin-top:7px;display:flex;align-items:center;gap:5px;transition:color .2s;min-height:1.2em}
+  /* ── Shake animation ── */
+  @keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
   </style>
 </head>
 <body>
@@ -280,15 +284,23 @@ $step = in_array($step, ['enter','verify','done']) ? $step : ($_SESSION['vp_step
             </div>
           </div>
           <input type="hidden" id="dialCode" value="+91">
-          <input type="tel" class="form-input cc-number-input" id="numberInput"
-            placeholder="98765 43210" inputmode="numeric" autocomplete="tel-national" autofocus>
+          <input type="tel"
+                 class="form-input cc-number-input"
+                 id="numberInput"
+                 placeholder="98765 43210"
+                 inputmode="numeric"
+                 autocomplete="tel-national"
+                 maxlength="10"
+                 autofocus>
           <input type="hidden" name="phone_full" id="phoneFull">
         </div>
-        <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:6px">
-          <i class="fa-solid fa-lock" style="font-size:.7rem"></i> Used only for SMS OTP — never shown publicly.
-        </div>
+        <!-- Live hint — changes colour based on input state -->
+        <p class="mobile-hint" id="mobileHint">
+          <i class="fa-solid fa-lock" style="font-size:.7rem"></i>
+          <span id="mobileHintText">Used only for SMS OTP — never shown publicly.</span>
+        </p>
       </div>
-      <button type="submit" class="btn btn-primary" style="width:100%">
+      <button type="submit" class="btn btn-primary" style="width:100%" id="sendOtpBtn">
         <i class="fa-solid fa-paper-plane"></i> Send Verification OTP
       </button>
     </form>
@@ -415,7 +427,7 @@ function pick(code,flag){
   closePanel(); document.getElementById('numberInput')?.focus(); upd();
 }
 function upd(){
-  const n=document.getElementById('numberInput')?.value.replace(/\s/g,'')||'';
+  const n=document.getElementById('numberInput')?.value.replace(/\D/g,'')||'';
   const pf=document.getElementById('phoneFull');
   if(pf)pf.value=n?selCode+n:'';
 }
@@ -434,6 +446,110 @@ document.addEventListener('click',function(e){
 document.getElementById('numberInput')?.addEventListener('input',upd);
 document.getElementById('sendOtpForm')?.addEventListener('submit',upd);
 buildList('');
+})();
+
+// ── Mobile number — 10-digit enforcement ─────────────────────────────────────
+(function () {
+  var input    = document.getElementById('numberInput');
+  var hintEl   = document.getElementById('mobileHintText');
+  var hintWrap = document.getElementById('mobileHint');
+  var form     = document.getElementById('sendOtpForm');
+  if (!input) return;
+
+  var LOCK_ICON = '<i class="fa-solid fa-lock" style="font-size:.7rem"></i>';
+  var defaultMsg = 'Used only for SMS OTP — never shown publicly.';
+
+  function setHint(state, msg) {
+    if (!hintEl || !hintWrap) return;
+    hintEl.textContent = msg;
+    // Update the lock icon visibility based on state
+    var icon = hintWrap.querySelector('i');
+    if (state === 'default') {
+      hintWrap.style.color = 'var(--ink-muted, #6b7280)';
+      if (icon) icon.style.display = '';
+    } else if (state === 'valid') {
+      hintWrap.style.color = '#4a8c4a';
+      if (icon) icon.style.display = 'none';
+    } else if (state === 'warn') {
+      hintWrap.style.color = '#d97706';
+      if (icon) icon.style.display = 'none';
+    } else if (state === 'error') {
+      hintWrap.style.color = '#dc2626';
+      if (icon) icon.style.display = 'none';
+    }
+  }
+
+  function enforceDigits() {
+    // Strip all non-digits and cap at exactly 10
+    var raw    = input.value.replace(/\D/g, '');
+    var capped = raw.slice(0, 10);
+    if (input.value !== capped) input.value = capped;
+
+    // Also update the hidden phone_full field
+    var dialCode = document.getElementById('dialCode');
+    var phoneFull = document.getElementById('phoneFull');
+    if (phoneFull && dialCode) {
+      phoneFull.value = capped ? (dialCode.value + capped) : '';
+    }
+
+    // Live feedback
+    var len = capped.length;
+    if (len === 0) {
+      // Reset border and hint
+      input.style.borderColor = '';
+      setHint('default', defaultMsg);
+    } else if (len === 10) {
+      input.style.borderColor = '#4a8c4a';
+      setHint('valid', '✓ Valid 10-digit mobile number');
+    } else {
+      input.style.borderColor = '#d97706';
+      var rem = 10 - len;
+      setHint('warn', rem + ' more digit' + (rem !== 1 ? 's' : '') + ' needed');
+    }
+  }
+
+  // 1. Real-time digit stripping + cap + hint
+  input.addEventListener('input', enforceDigits);
+
+  // 2. Block non-numeric keypresses at the keyboard level
+  input.addEventListener('keydown', function (e) {
+    var passthrough = [
+      'Backspace','Delete','Tab','Escape','Enter',
+      'ArrowLeft','ArrowRight','ArrowUp','ArrowDown',
+      'Home','End'
+    ];
+    if (passthrough.includes(e.key)) return;
+    if (e.ctrlKey || e.metaKey) return; // allow Ctrl+A, Ctrl+C, Ctrl+V etc.
+    if (!/^\d$/.test(e.key)) e.preventDefault();
+  });
+
+  // 3. Sanitise paste — strip non-digits, cap at 10
+  input.addEventListener('paste', function (e) {
+    e.preventDefault();
+    var pasted = (e.clipboardData || window.clipboardData).getData('text');
+    var digits = pasted.replace(/\D/g, '').slice(0, 10);
+    input.value = digits;
+    input.dispatchEvent(new Event('input')); // trigger live feedback
+  });
+
+  // 4. Form submit guard — block if not exactly 10 digits
+  if (form) {
+    form.addEventListener('submit', function (e) {
+      var digits = input.value.replace(/\D/g, '');
+      if (digits.length !== 10) {
+        e.preventDefault();
+        input.style.borderColor = '#dc2626';
+        setHint('error', '⚠ Please enter a valid 10-digit mobile number');
+        input.focus();
+        // Shake the input wrapper for tactile feedback
+        var wrap = document.getElementById('phoneCCWrap');
+        if (wrap) {
+          wrap.style.animation = 'shake 0.35s ease';
+          setTimeout(function () { wrap.style.animation = ''; }, 350);
+        }
+      }
+    });
+  }
 })();
 
 // ── OTP boxes ─────────────────────────────────────────────────────────────────

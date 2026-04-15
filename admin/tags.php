@@ -16,8 +16,9 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['name'])) {
     else {
         $name = sanitize($conn, $_POST['name']??'');
         $slug = generateSlug($name);
-        if(!$name) { $error='Tag name required.'; }
-        elseif($conn->query("SELECT id FROM tags WHERE slug='$slug'")->num_rows>0) { $error='Tag already exists.'; }
+       if(!$name) { $error='Tag name required.'; }
+elseif(mb_strlen($name) > 30) { $error='Tag name must be 30 characters or less.'; }
+elseif($conn->query("SELECT id FROM tags WHERE slug='$slug'")->num_rows>0) { $error='Tag already exists.'; }
         else {
             $conn->query("INSERT INTO tags (name,slug) VALUES ('$name','$slug')");
             frameRedirect('tags.php?msg=added');
@@ -29,7 +30,13 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['name'])) {
 require_once __DIR__ . '/header.php';
 
 $msg = $_GET['msg']??'';
-$tags = $conn->query("SELECT t.*, COUNT(pt.post_id) as use_count FROM tags t LEFT JOIN post_tags pt ON t.id=pt.tag_id GROUP BY t.id ORDER BY use_count DESC, t.name");
+$tags = $conn->query("
+  SELECT t.*, COUNT(pt.post_id) as use_count
+  FROM tags t
+  LEFT JOIN post_tags pt ON t.id=pt.tag_id
+  GROUP BY t.id
+  ORDER BY t.name ASC
+");
 ?>
 
 <?php if($msg==='added'): ?><div class="alert alert-success">✅ Tag added.</div><?php endif; ?>
@@ -59,7 +66,12 @@ $tags = $conn->query("SELECT t.*, COUNT(pt.post_id) as use_count FROM tags t LEF
         <tbody id="tagTableBody">
           <?php while($t = $tags->fetch_assoc()): ?>
           <tr data-tag="<?= htmlspecialchars(strtolower($t['name'] . ' ' . $t['slug'])) ?>">
-            <td><span class="status-badge status-author"># <?= htmlspecialchars($t['name']) ?></span></td>
+            <td>
+  <span class="tag-badge-wrap">
+    <span class="tag-hash">#</span>
+    <?= htmlspecialchars($t['name']) ?>
+  </span>
+</td>
             <td><code style="font-size:0.82rem;background:var(--cream);padding:2px 8px;border-radius:4px"><?= $t['slug'] ?></code></td>
             <td><?= $t['use_count'] ?> post<?= $t['use_count']!=1?'s':'' ?></td>
             <td>
@@ -85,10 +97,106 @@ $tags = $conn->query("SELECT t.*, COUNT(pt.post_id) as use_count FROM tags t LEF
       <form method="POST">
         <input type="hidden" name="csrf_token" value="<?= csrfToken() ?>">
         <div class="form-group">
-          <label class="form-label">Tag Name *</label>
-          <input type="text" name="name" class="form-input" placeholder="e.g. JavaScript" required />
-        </div>
-        <button type="submit" class="btn btn-primary" style="width:100%">Add Tag</button>
+  <label class="form-label">Tag Name *</label>
+  <input type="text" name="name" id="tagNameInput" class="form-input"
+         placeholder="e.g. JavaScript"
+         maxlength="30"
+         autocomplete="off"
+         required />
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+    <span id="tagNameError" style="font-size:0.78rem;color:#e53e3e;display:none;font-weight:500"></span>
+    <span style="flex:1"></span>
+    <span id="tagCharCount" style="font-size:0.75rem;color:var(--ink-muted);font-weight:500;transition:color .15s">
+      0 / 30
+    </span>
+  </div>
+  <div style="height:3px;border-radius:100px;background:var(--border);margin-top:6px;overflow:hidden">
+    <div id="tagCharBar" style="height:100%;width:0%;border-radius:100px;background:var(--pistachio);transition:width .2s,background .2s"></div>
+  </div>
+</div>
+<button type="submit" id="tagSubmitBtn" class="btn btn-primary" style="width:100%">
+  <i class="fa-solid fa-plus"></i> Add Tag
+</button>
+
+<script>
+(function(){
+  var inp    = document.getElementById('tagNameInput');
+  var count  = document.getElementById('tagCharCount');
+  var bar    = document.getElementById('tagCharBar');
+  var errEl  = document.getElementById('tagNameError');
+  var btn    = document.getElementById('tagSubmitBtn');
+  var MAX    = 30;
+
+  function update() {
+    var len  = inp.value.length;
+    var pct  = Math.min((len / MAX) * 100, 100);
+    count.textContent = len + ' / ' + MAX;
+
+    // Progress bar colour
+    if (len >= MAX) {
+      bar.style.background = '#e53e3e';
+      count.style.color    = '#e53e3e';
+    } else if (len >= MAX * 0.8) {
+      bar.style.background = '#f59e0b';
+      count.style.color    = '#f59e0b';
+    } else {
+      bar.style.background = 'var(--pistachio)';
+      count.style.color    = 'var(--ink-muted)';
+    }
+    bar.style.width = pct + '%';
+
+    // Inline error
+    if (len > MAX) {
+      errEl.textContent = 'Maximum 30 characters allowed.';
+      errEl.style.display = 'inline';
+      inp.style.borderColor = '#e53e3e';
+      btn.disabled = true;
+      btn.style.opacity = '0.6';
+    } else {
+      errEl.style.display = 'none';
+      inp.style.borderColor = '';
+      btn.disabled = false;
+      btn.style.opacity = '1';
+    }
+  }
+
+  inp.addEventListener('input', update);
+
+  // Block paste that would exceed limit
+  inp.addEventListener('paste', function(e) {
+    var pasted = (e.clipboardData || window.clipboardData).getData('text');
+    var total  = inp.value.length + pasted.length;
+    if (total > MAX) {
+      e.preventDefault();
+      var allowed = MAX - inp.value.length;
+      if (allowed > 0) {
+        var sel = inp.selectionStart;
+        inp.value = inp.value.slice(0, sel) + pasted.slice(0, allowed) + inp.value.slice(inp.selectionEnd);
+        inp.selectionStart = inp.selectionEnd = sel + allowed;
+      }
+      update();
+    }
+  });
+
+  // Client-side submit guard
+  inp.closest('form').addEventListener('submit', function(e) {
+    var v = inp.value.trim();
+    if (!v) {
+      e.preventDefault();
+      errEl.textContent = 'Tag name is required.';
+      errEl.style.display = 'inline';
+      inp.focus();
+      return;
+    }
+    if (v.length > MAX) {
+      e.preventDefault();
+      errEl.textContent = 'Maximum 30 characters allowed.';
+      errEl.style.display = 'inline';
+      inp.focus();
+    }
+  });
+})();
+</script>
       </form>
     </div>
   </div>

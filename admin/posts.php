@@ -41,7 +41,6 @@ if (isset($_GET['feature']) && isAdmin()) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_delete'])) {
     $ids = array_map('intval', $_POST['selected_ids'] ?? []);
     foreach ($ids as $did) {
-        // Permission check per post
         $owned = $conn->query("SELECT author_id FROM posts WHERE id=$did")->fetch_assoc();
         if (!$owned) continue;
         if (!isAdmin() && !isEditor() && (int)$owned['author_id'] !== (int)$_SESSION['user_id']) continue;
@@ -62,13 +61,12 @@ $msg = $_GET['msg'] ?? '';
 $search = sanitize($conn, $_GET['search'] ?? '');
 $status_filter = in_array($_GET['status'] ?? '', ['published','draft','scheduled']) ? $_GET['status'] : '';
 
-// When searching: show all matching results on one page (no pagination)
 $searching = ($search !== '');
 $per_page  = $searching ? 9999 : 15;
 $page      = $searching ? 1 : max(1, (int)($_GET['page'] ?? 1));
 $offset    = ($page - 1) * $per_page;
 
-$where = isAdmin() ? "1=1" : "p.author_id={$_SESSION['user_id']}";
+$where = (isAdmin() || isEditor()) ? "1=1" : "p.author_id={$_SESSION['user_id']}";
 if ($search) $where .= " AND (p.title LIKE '%$search%' OR u.name LIKE '%$search%' OR c.name LIKE '%$search%')";
 if ($status_filter) $where .= " AND p.status='$status_filter'";
 
@@ -128,7 +126,7 @@ $posts = $conn->query("
       </form>
     </div>
     <div style="font-size:0.82rem;color:var(--ink-muted)">
-      <a href="posts.php" style="<?= !$status_filter?'color:var(--pistachio-dark);font-weight:600':'' ?>">All (<?= $conn->query("SELECT COUNT(*) as c FROM posts ".(!isAdmin()?"WHERE author_id={$_SESSION['user_id']}":""))->fetch_assoc()['c'] ?>)</a> ·
+      <a href="posts.php" style="<?= !$status_filter?'color:var(--pistachio-dark);font-weight:600':'' ?>">All (<?= $conn->query("SELECT COUNT(*) as c FROM posts ".(!isAdmin() && !isEditor() ? "WHERE author_id={$_SESSION['user_id']}" : ""))->fetch_assoc()['c'] ?>)</a> ·
       <a href="posts.php?status=published" style="<?= $status_filter==='published'?'color:var(--pistachio-dark);font-weight:600':'' ?>">Published</a> ·
       <a href="posts.php?status=draft" style="<?= $status_filter==='draft'?'color:var(--pistachio-dark);font-weight:600':'' ?>">Drafts</a>
     </div>
@@ -137,7 +135,6 @@ $posts = $conn->query("
   <form method="POST" id="bulkForm">
     <input type="hidden" name="bulk_delete" value="1">
 
-    <!-- Bulk action bar — same style as comments page -->
     <div class="bulk-bar" id="bulkBar">
       <span class="bulk-count"><span id="bulkCount">0</span> post(s) selected</span>
       <button type="button" class="bulk-cancel" onclick="clearSelection()">✕ Cancel</button>
@@ -151,15 +148,16 @@ $posts = $conn->query("
         <tr>
           <th style="width:36px"><input type="checkbox" id="selectAll" class="cmt-chk" title="Select all"></th>
           <th style="width:56px">Image</th>
-          <th>Title</th>
-          <?php if(isAdmin()): ?><th>Author</th><?php endif; ?>
-          <th>Category</th>
+          <th style="width:180px;max-width:180px">Title</th>
+          <?php if(isAdmin() || isEditor()): ?><th>Author</th><?php endif; ?>
+          <th style="min-width:120px">Category</th>
           <th style="width:90px">Status</th>
           <th style="width:70px;text-align:center">Featured</th>
           <th style="width:65px;text-align:right">Views</th>
           <th style="width:55px;text-align:right">Likes</th>
           <th style="width:60px;text-align:right">Saved</th>
-          <th style="width:90px">Date</th>
+          <th style="width:90px">Created</th>
+          <th style="width:110px">Updated</th>
           <th style="width:100px">Actions</th>
         </tr>
       </thead>
@@ -172,6 +170,20 @@ $posts = $conn->query("
               $p['cat_name'] ?? '',
               $p['status'] ?? '',
           ]));
+
+          // ── CREATED column logic ─────────────────────────────────────────
+          // $is_scheduled  : post is still pending its schedule (future)
+          // $was_scheduled : post had a scheduled_at and is now published
+          //                  → show scheduled_at as the "Published on" time
+          //                    (i.e. when it actually went live, not when
+          //                    the author clicked Save)
+          $is_scheduled  = ($p['status'] === 'scheduled' && !empty($p['scheduled_at']));
+          $was_scheduled = ($p['status'] === 'published'  && !empty($p['scheduled_at']));
+
+          // Decide which timestamp to display in the Created column
+          $created_display_ts = ($is_scheduled || $was_scheduled)
+              ? strtotime($p['scheduled_at'])
+              : strtotime($p['created_at']);
         ?>
         <tr class="post-row" data-id="<?= $p['id'] ?>" data-search="<?= htmlspecialchars($search_str) ?>">
           <td>
@@ -192,10 +204,10 @@ $posts = $conn->query("
             <span style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;min-width:18px;border-radius:50%;background:linear-gradient(135deg,#f6c90e,#d97706);box-shadow:0 1px 4px rgba(217,119,6,.5);margin-left:6px;vertical-align:middle;" title="Members Only"><i class="fa-solid fa-star" style="font-size:0.4rem;color:#fff;line-height:1;"></i></span>
             <?php endif; ?>
           </td>
-          <?php if(isAdmin()): ?>
-          <td style="font-size:0.85rem"><?= htmlspecialchars($p['author_name']??'-') ?></td>
-          <?php endif; ?>
-          <td style="font-size:0.85rem"><?= htmlspecialchars($p['cat_name']??'-') ?></td>
+          <?php if(isAdmin() || isEditor()): ?>
+            <td style="font-size:0.85rem"><?= htmlspecialchars($p['author_name']??'-') ?></td>
+            <?php endif; ?>
+          <td style="font-size:0.85rem;min-width:110px;padding-left:16px;padding-right:16px;white-space:normal;word-break:break-word;line-height:1.4"><?= htmlspecialchars($p['cat_name']??'-') ?></td>
           <td>
             <span class="status-badge status-<?= $p['status'] ?>"><?= ucfirst($p['status']) ?></span>
           </td>
@@ -217,7 +229,42 @@ $posts = $conn->query("
             <span style="color:var(--ink-faint)">—</span>
             <?php endif; ?>
           </td>
-          <td style="font-size:0.82rem;color:var(--ink-muted)"><?= date('M j, Y', strtotime($p['created_at'])) ?></td>
+
+          <!-- ── Created / Publishes-on / Published-on column ───────────────
+               • status=scheduled + scheduled_at  → orange  "Publishes on"
+               • status=published + scheduled_at  → green   "Published on"
+                 (shows when the post actually went live, not save-time)
+               • all other statuses               → grey    created_at
+          ──────────────────────────────────────────────────────────────────── -->
+          <td style="font-size:0.82rem;color:<?= $is_scheduled ? '#e65100' : ($was_scheduled ? 'var(--pistachio-dark)' : 'var(--ink-muted)') ?>">
+            <?php if ($is_scheduled): ?>
+              <div style="font-size:0.68rem;font-weight:700;color:#e65100;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px">Publishes on</div>
+            <?php elseif ($was_scheduled): ?>
+              <div style="font-size:0.68rem;font-weight:700;color:var(--pistachio-dark);text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px">Published on</div>
+            <?php endif; ?>
+            <span style="<?= ($is_scheduled || $was_scheduled) ? 'font-weight:600' : '' ?>">
+              <?= date('M j, Y', $created_display_ts) ?>
+            </span>
+            <div style="font-size:0.72rem;color:<?= $is_scheduled ? '#e65100' : ($was_scheduled ? 'var(--pistachio-dark)' : 'var(--ink-faint)') ?>">
+              <?= date('h:i A', $created_display_ts) ?>
+            </div>
+          </td>
+
+          <td style="font-size:0.82rem">
+            <?php
+              $created = $p['created_at'] ?? '';
+              $updated = $p['updated_at'] ?? '';
+              $was_updated = $updated && $updated !== $created
+                             && strtotime($updated) > strtotime($created) + 60;
+            ?>
+            <?php if ($was_updated): ?>
+              <span style="color:var(--pistachio-dark);font-weight:600"><?= date('M j, Y', strtotime($updated)) ?></span>
+              <div style="font-size:0.72rem;color:var(--ink-muted)"><?= date('h:i A', strtotime($updated)) ?></div>
+            <?php else: ?>
+              <span style="color:var(--ink-faint)">—</span>
+            <?php endif; ?>
+          </td>
+
           <td>
             <div class="table-actions">
               <?php if($can_delete): ?>
@@ -238,7 +285,7 @@ $posts = $conn->query("
         </tr>
         <?php endwhile; ?>
         <?php if($total === 0): ?>
-        <tr><td colspan="12" style="text-align:center;padding:48px;color:var(--ink-muted)">
+        <tr><td colspan="13" style="text-align:center;padding:48px;color:var(--ink-muted)">
           <div style="font-size:2.5rem;margin-bottom:12px">📭</div>
           No posts found. <a href="create-post.php" style="color:var(--pistachio-dark)">Create your first post →</a>
         </td></tr>
@@ -322,27 +369,19 @@ function confirmBulkDelete() {
 
   if (!input || !form || !tbody) return;
 
-  // ── Live DOM filter (instant, current page rows only) ──────────
   function liveFilter(q) {
     q = q.toLowerCase().trim();
-
-    // Remove old no-result row
     if (noResultRow) { noResultRow.remove(); noResultRow = null; }
-
     var rows    = tbody.querySelectorAll('tr[data-search]');
     var visible = 0;
-
     rows.forEach(function (row) {
       var haystack = row.getAttribute('data-search') || '';
       var match    = !q || haystack.indexOf(q) !== -1;
       row.style.display = match ? '' : 'none';
       if (match) visible++;
     });
-
-    // Show hint when filtering current page
     if (q && subtitle) {
       if (visible === 0) {
-        // No matches on this page — tell user to press Enter for full search
         subtitle.innerHTML = '<span style="color:var(--ink-muted)">No matches on this page —</span> '
           + '<strong>press Enter</strong> to search all posts';
         noResultRow = document.createElement('tr');
@@ -361,29 +400,18 @@ function confirmBulkDelete() {
     }
   }
 
-  // ── Events ──────────────────────────────────────────────────────
-  input.addEventListener('input', function () {
-    liveFilter(input.value);
-  });
+  input.addEventListener('input', function () { liveFilter(input.value); });
 
   input.addEventListener('keydown', function (e) {
-    // Enter → server-side search (all pages)
     if (e.key === 'Enter') {
       e.preventDefault();
       if (noResultRow) noResultRow.remove();
       spinner.style.display = 'inline-block';
       form.submit();
     }
-    // Escape → clear and reset
-    if (e.key === 'Escape') {
-      input.value = '';
-      liveFilter('');
-    }
+    if (e.key === 'Escape') { input.value = ''; liveFilter(''); }
   });
 
-  // Run initial filter if search value pre-filled from server
-  if (input.value.trim()) {
-    liveFilter(input.value);
-  }
+  if (input.value.trim()) liveFilter(input.value);
 })();
 </script>

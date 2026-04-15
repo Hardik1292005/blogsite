@@ -81,6 +81,9 @@
 [data-theme="dark"] .comment-form {
   background: var(--cream);
 }
+[data-theme="dark"] .comment-text .comment-mention {
+  color: #60a5fa;
+}
 
 /* ── Auth pages ────────────────────────────────────────────────────── */
 [data-theme="dark"] .auth-page {
@@ -115,24 +118,355 @@
   border-color: #2a6b3a;
 }
 
+/* ── Membership checkout (mc-wrap) comprehensive dark overrides ────── */
+[data-theme="dark"] .mc-wrap {
+  color: var(--ink);
+}
+
+/* Method tabs */
+[data-theme="dark"] .meth-tab {
+  background: var(--white) !important;
+  border-color: var(--border) !important;
+}
+[data-theme="dark"] .meth-tab .meth-tab-lbl {
+  color: var(--ink-muted) !important;
+}
+[data-theme="dark"] .meth-tab.active {
+  border-color: var(--pistachio-dark) !important;
+  background: var(--pistachio-pale) !important;
+}
+[data-theme="dark"] .meth-tab.active .meth-tab-lbl {
+  color: var(--pistachio-dark) !important;
+}
+
+/* UPI green box — dark version */
+[data-theme="dark"] .upi-box {
+  background: linear-gradient(135deg, #0d2010, #102518) !important;
+  border-color: #2a6b3a !important;
+}
+[data-theme="dark"] .upi-box [style*="color:#166534"],
+[data-theme="dark"] .upi-box [style*="color: #166534"] {
+  color: #6ee7a0 !important;
+}
+
+/* UPI ID display */
+[data-theme="dark"] .upi-id-display {
+  background: var(--white) !important;
+  color: #6ee7a0 !important;
+  border-color: #2a6b3a !important;
+}
+[data-theme="dark"] .upi-id-display:hover {
+  background: #1a2e1a !important;
+}
+
+/* UPI copy message */
+[data-theme="dark"] #upiCopyMsg {
+  color: #6ee7a0 !important;
+}
+
+/* QR section green container */
+[data-theme="dark"] .mc-wrap [style*="background:linear-gradient(135deg,#f0fdf4,#dcfce7)"],
+[data-theme="dark"] .mc-wrap [style*="background:linear-gradient(135deg, #f0fdf4, #dcfce7)"] {
+  background: linear-gradient(135deg, #0d2010, #102518) !important;
+  border-color: #2a6b3a !important;
+}
+
+/* UPI app chips */
+[data-theme="dark"] .mc-wrap [style*="background:#fff"][style*="border:1px solid #bbf7d0"] {
+  background: var(--white) !important;
+  border-color: #2a6b3a !important;
+  color: #6ee7a0 !important;
+}
+
+/* "OR ENTER UPI ID MANUALLY" divider label */
+[data-theme="dark"] .mc-wrap [style*="background:#f9fafb"] {
+  background: var(--white) !important;
+  border-color: var(--border) !important;
+  color: var(--ink-muted) !important;
+}
+
+/* Warning / info inside UPI box (like "type exactly ₹49") */
+[data-theme="dark"] .mc-wrap [style*="color:#92400e"] {
+  color: #fbbf24 !important;
+}
+[data-theme="dark"] .mc-wrap [style*="color:#166534"] {
+  color: #6ee7a0 !important;
+}
+[data-theme="dark"] .mc-wrap [style*="color:#14532d"] {
+  color: #86efac !important;
+}
+
+/* Info boxes */
+[data-theme="dark"] .info-box {
+  background: var(--white) !important;
+  border-color: var(--border) !important;
+}
+[data-theme="dark"] .info-box .info-icon {
+  background: var(--pistachio-pale) !important;
+}
+[data-theme="dark"] .info-box [style*="color:var(--ink)"] {
+  color: var(--ink) !important;
+}
+
+/* App grid (UPI app selectors) */
+[data-theme="dark"] .app-lbl {
+  border-color: var(--border) !important;
+  color: var(--ink-muted) !important;
+  background: var(--white) !important;
+}
+[data-theme="dark"] .app-opt input:checked + .app-lbl {
+  border-color: var(--pistachio-dark) !important;
+  background: var(--pistachio-pale) !important;
+  color: var(--pistachio-dark) !important;
+}
+[data-theme="dark"] .app-lbl:hover {
+  border-color: var(--pistachio-dark) !important;
+}
+
+/* UTR input */
+[data-theme="dark"] .utr-input {
+  background: var(--white) !important;
+  border-color: var(--border) !important;
+  color: var(--ink) !important;
+}
+[data-theme="dark"] .utr-input:focus {
+  border-color: var(--pistachio-dark) !important;
+  background: #0f1117 !important;
+}
+[data-theme="dark"] .utr-input::placeholder {
+  color: var(--ink-faint) !important;
+}
+
+/* Submit button */
+[data-theme="dark"] .submit-btn {
+  background: linear-gradient(135deg, #2d5a2d, #4a8c4a) !important;
+  box-shadow: 0 4px 16px rgba(45, 90, 45, 0.5) !important;
+}
+
+/* Status cards — Pending & Active */
+[data-theme="dark"] .status-card.status-pending {
+  background: #2a2008 !important;
+  border-color: #6b5a1f !important;
+}
+[data-theme="dark"] .status-card.status-pending [style*="color:#92400e"] {
+  color: #fbbf24 !important;
+}
+[data-theme="dark"] .status-card.status-pending [style*="color:#b45309"] {
+  color: #f59e0b !important;
+}
+[data-theme="dark"] .status-card.status-active {
+  background: #0d2818 !important;
+  border-color: #2a6b3a !important;
+}
+[data-theme="dark"] .status-card.status-active [style*="color:#065f46"] {
+  color: #6ee7a0 !important;
+}
+[data-theme="dark"] .status-card.status-active [style*="color:#047857"] {
+  color: #4ade80 !important;
+}
+
+/* Payment summary card on done screen */
+[data-theme="dark"] .mc-wrap [style*="background:#fff"][style*="border:1.5px solid var(--border)"] {
+  background: var(--white) !important;
+}
+[data-theme="dark"] .mc-wrap [style*="border-bottom:1px solid #f3f4f6"] {
+  border-bottom-color: var(--border) !important;
+}
+[data-theme="dark"] .mc-wrap code[style*="background:#f3f4f6"] {
+  background: var(--cream) !important;
+  color: var(--ink) !important;
+}
+
+/* "What happens next" box */
+[data-theme="dark"] #nextSteps,
+[data-theme="dark"] .mc-wrap [style*="background:#f0fdf4"][style*="border:1px solid #bbf7d0"] {
+  background: #0d2010 !important;
+  border-color: #2a6b3a !important;
+}
+[data-theme="dark"] #nextSteps [style*="color:#166534"] {
+  color: #6ee7a0 !important;
+}
+
+/* Pulse bar on verification screen */
+[data-theme="dark"] #verifyPulse {
+  background: var(--border) !important;
+}
+
+/* Modal overlay boxes */
+[data-theme="dark"] .modal-box {
+  background: var(--white) !important;
+  color: var(--ink) !important;
+}
+[data-theme="dark"] .modal-box [style*="background:#fef9ec"] {
+  background: #2a2008 !important;
+  border-color: #6b5a1f !important;
+}
+[data-theme="dark"] .modal-box [style*="color:#92400e"] {
+  color: #fbbf24 !important;
+}
+[data-theme="dark"] .modal-box button[style*="border:1.5px solid #e5e7eb"] {
+  background: var(--cream) !important;
+  border-color: var(--border) !important;
+  color: var(--ink-muted) !important;
+}
+
+/* Login required card */
+[data-theme="dark"] .mc-wrap [style*="background:#fff"][style*="border-radius:20px"] {
+  background: var(--white) !important;
+  border-color: var(--border) !important;
+}
+
+/* Author info card at bottom of plan step */
+[data-theme="dark"] .mc-wrap > [style*="background:#fff"][style*="border:1.5px solid #e8e4de"] {
+  background: var(--white) !important;
+  border-color: var(--border) !important;
+}
+[data-theme="dark"] .mc-wrap [style*="color:#1a1a1a"] {
+  color: var(--ink) !important;
+}
+[data-theme="dark"] .mc-wrap [style*="color:#6b6b6b"] {
+  color: var(--ink-muted) !important;
+}
+
+/* Pay header */
+[data-theme="dark"] .pay-header {
+  border-bottom-color: var(--border) !important;
+}
+
+/* Amount pill in pay header — keep the deep green bg which works fine */
+
+/* Bank transfer details box */
+[data-theme="dark"] .mc-wrap [style*="background:#f0fdf4"][style*="border:2px solid #86efac"] {
+  background: #0d2010 !important;
+  border-color: #2a6b3a !important;
+}
+[data-theme="dark"] .mc-wrap [style*="border-bottom:1px solid #bbf7d0"] {
+  border-bottom-color: #2a6b3a !important;
+}
+
+/* Card payment info box */
+[data-theme="dark"] .mc-wrap .info-box[style*="background:#eff6ff"] {
+  background: #0d1628 !important;
+  border-color: #1e3a60 !important;
+}
+[data-theme="dark"] .mc-wrap .info-box [style*="background:#dbeafe"] {
+  background: #132d5a !important;
+}
+[data-theme="dark"] .mc-wrap [style*="color:#1e40af"] {
+  color: #60a5fa !important;
+}
+[data-theme="dark"] .mc-wrap [style*="color:#3b82f6"] {
+  color: #93c5fd !important;
+}
+
+/* Net banking info box */
+[data-theme="dark"] .mc-wrap .info-box[style*="background:#faf5ff"] {
+  background: #1a0d28 !important;
+  border-color: #3b1e60 !important;
+}
+[data-theme="dark"] .mc-wrap .info-box [style*="background:#ede9fe"] {
+  background: #2d1a5a !important;
+}
+[data-theme="dark"] .mc-wrap [style*="color:#5b21b6"] {
+  color: #a78bfa !important;
+}
+[data-theme="dark"] .mc-wrap [style*="color:#7c3aed"] {
+  color: #c4b5fd !important;
+}
+
+/* Error message box */
+[data-theme="dark"] .mc-wrap [style*="background:#fef2f2"] {
+  background: #2a0d0d !important;
+  border-color: #6b2a2a !important;
+}
+
+/* QR wrapper borders / backgrounds */
+[data-theme="dark"] .mc-wrap [style*="border:2px solid #86efac"] {
+  border-color: #2a6b3a !important;
+}
+
+/* "green verified" badge inside QR block */
+[data-theme="dark"] .mc-wrap [style*="background:rgba(22,101,52,.1)"] {
+  background: rgba(110, 231, 160, 0.1) !important;
+}
+
+/* "Amount warning" badge inside custom QR */
+[data-theme="dark"] .mc-wrap [style*="background:rgba(217,119,6,.12)"] {
+  background: rgba(251, 191, 36, 0.12) !important;
+}
+
 /* ── Notification dropdowns ────────────────────────────────────────── */
 [data-theme="dark"] .admin-notif-dropdown,
 [data-theme="dark"] .bell-dropdown {
-  background: var(--white);
-  border-color: var(--border);
+  background: var(--white) !important;
+  border-color: var(--border) !important;
 }
 [data-theme="dark"] .admin-notif-header,
 [data-theme="dark"] .bell-dropdown-header {
-  border-bottom-color: var(--border);
+  border-bottom-color: var(--border) !important;
+  background: #10141b !important;
 }
 [data-theme="dark"] .admin-notif-item:hover,
 [data-theme="dark"] .bell-notif-item:hover {
-  background: var(--cream);
+  background: var(--cream) !important;
 }
 [data-theme="dark"] .admin-notif-footer,
 [data-theme="dark"] .bell-dropdown-footer {
-  background: var(--cream);
-  border-top-color: var(--border);
+  background: var(--cream) !important;
+  border-top-color: var(--border) !important;
+}
+
+/* Public bell dropdown text contrast */
+[data-theme="dark"] .bell-dropdown-title {
+  color: var(--ink) !important;
+}
+[data-theme="dark"] .bell-dropdown-title i {
+  color: var(--pistachio-dark) !important;
+}
+[data-theme="dark"] .bell-dropdown-mark-btn {
+  color: var(--pistachio-dark) !important;
+  border-color: rgba(143,188,116,.28) !important;
+  background: rgba(143,188,116,.10) !important;
+}
+[data-theme="dark"] .bell-dropdown-mark-btn:hover {
+  background: rgba(143,188,116,.18) !important;
+  color: #b3d9a0 !important;
+}
+
+[data-theme="dark"] .bell-dropdown-list {
+  background: var(--white) !important;
+}
+
+[data-theme="dark"] .bell-notif-item {
+  background: transparent !important;
+  border-bottom-color: var(--border) !important;
+}
+[data-theme="dark"] .bell-notif-item.unread {
+  background: rgba(143,188,116,.08) !important;
+  border-left: 3px solid var(--pistachio-dark) !important;
+}
+[data-theme="dark"] .bell-notif-item.unread:hover {
+  background: rgba(143,188,116,.15) !important;
+}
+[data-theme="dark"] .bell-notif-icon {
+  background: #10141b !important;
+  border: 1px solid #252b35 !important;
+}
+[data-theme="dark"] .bell-notif-title {
+  color: var(--ink) !important;
+}
+[data-theme="dark"] .bell-notif-msg {
+  color: #8a94a6 !important;
+}
+[data-theme="dark"] .bell-notif-time {
+  color: #5e6878 !important;
+}
+
+[data-theme="dark"] .bell-dropdown-footer a {
+  color: var(--pistachio-dark) !important;
+}
+[data-theme="dark"] .bell-dropdown-footer a:hover {
+  color: #b3d9a0 !important;
 }
 
 /* ── FOOTER ────────────────────────────────────────────────────────── */

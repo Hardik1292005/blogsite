@@ -1,5 +1,6 @@
 <?php
 require_once 'config/database.php';
+
 if(!isLoggedIn()) { redirect(SITE_URL . '/login.php?redirect=' . urlencode($_SERVER['REQUEST_URI'])); }
 
 // Define $uid_p BEFORE header.php so it's available everywhere
@@ -58,11 +59,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $name     = sanitize($conn, $_POST['name'] ?? '');
         $username = strtolower(trim($_POST['username'] ?? ''));
         $bio      = sanitize($conn, $_POST['bio'] ?? '');
-        $phone    = sanitize($conn, preg_replace('/[^0-9+\-\s()]/', '', $_POST['phone'] ?? ''));
-
+ 
+        $raw_phone   = $_POST['phone'] ?? '';
+        $digits_only = preg_replace('/\D/', '', $raw_phone);
+        $local_digits = strlen($digits_only) >= 10
+                        ? substr($digits_only, -10)
+                        : $digits_only;
+ 
+        $phone = sanitize($conn, $raw_phone);
         // Username validation (mandatory if not yet set; optional change if already set)
         $username_esc = $conn->real_escape_string($username);
-        $must_set = empty($user['username']); // user has no username yet — must provide one
+        $must_set = empty($user['username']);
         if ($must_set && $username === '') {
             $error = 'A username is required. Please choose one to continue.';
         } elseif ($username !== '' && strlen($username) < 3) {
@@ -71,16 +78,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Username must start with a lowercase letter, followed by lowercase letters, then optionally numbers or special characters.';
         } elseif ($username !== '' && $conn->query("SELECT id FROM users WHERE username='$username_esc' AND id != $uid_p")->num_rows > 0) {
             $error = 'This username is already taken. Please choose a different one.';
-        } elseif (strlen($name) < 2) { $error = 'Name too short.'; }
-        elseif ($phone === '') { $error = 'Mobile number is required.'; }
-        elseif (strlen(preg_replace('/\D/', '', $phone)) < 7) { $error = 'Please enter a valid mobile number.'; }
-        else {
+        } elseif (strlen($name) < 2) {
+            $error = 'Name too short.';
+        } elseif ($digits_only === '') {
+            $error = 'Mobile number is required.';
+        } elseif (strlen($local_digits) !== 10) {
+            $error = 'Mobile number must be exactly 10 digits.';
+        } else {
             // Uniqueness check — phone must not belong to another account
             $safe_phone_chk = $conn->real_escape_string($phone);
-            $digits_chk = preg_replace('/\D/', '', $phone);
-            $ten_chk = strlen($digits_chk) >= 10 ? substr($digits_chk, -10) : $digits_chk;
-            $dup = $conn->query("SELECT id FROM users WHERE id != $uid_p AND phone IS NOT NULL AND phone != '' AND RIGHT(REGEXP_REPLACE(phone,'[^0-9]',''), 10) = '$ten_chk' LIMIT 1")->fetch_assoc();
-            if ($dup) { $error = 'This mobile number is already linked to another account. Please use a different number.'; }
+            $digits_chk     = preg_replace('/\D/', '', $phone);
+            $ten_chk        = strlen($digits_chk) >= 10 ? substr($digits_chk, -10) : $digits_chk;
+            $dup = $conn->query(
+                "SELECT id FROM users
+                  WHERE id != $uid_p
+                    AND phone IS NOT NULL AND phone != ''
+                    AND RIGHT(REGEXP_REPLACE(phone,'[^0-9]',''), 10) = '$ten_chk'
+                  LIMIT 1"
+            )->fetch_assoc();
+            if ($dup) {
+                $error = 'This mobile number is already linked to another account. Please use a different number.';
+            }
         }
         if (!$error) {
             // Handle image upload
@@ -177,8 +195,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // ── NOW safe to output HTML ───────────────────────────────────────────────────
+// Calculate banner AFTER $user is loaded — phone_verified field now exists
+$show_phone_banner = !empty($_SESSION['notify_verify_phone'])
+    || (empty($user['phone_verified']) && empty($user['phone']));
+if (!empty($_SESSION['notify_verify_phone'])) {
+    unset($_SESSION['notify_verify_phone']);
+}
+ 
 require_once 'includes/header.php';
-?>
+ 
+// ── Phone verification banner (shown only when phone is missing OR unverified) ──
+if ($show_phone_banner): ?>
+<div id="phoneVerifyBanner" style="background:linear-gradient(135deg,#fffbeb,#fef3c7);border-bottom:2px solid #fcd34d;padding:0">
+  <div class="container">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 0;gap:16px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div style="width:40px;height:40px;background:#f59e0b;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0">
+          <i class="fa-solid fa-mobile-screen-button" style="color:#fff;font-size:1rem"></i>
+        </div>
+        <div>
+          <div style="font-weight:700;font-size:0.92rem;color:#92400e">Verify Your Mobile Number</div>
+          <div style="font-size:0.82rem;color:#b45309;margin-top:1px">Add &amp; verify a phone number to enable SMS-based password reset — it takes 30 seconds.</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-shrink:0">
+        <a href="<?= SITE_URL ?>/verify-phone.php"
+           style="display:inline-flex;align-items:center;gap:7px;background:#f59e0b;color:#fff;padding:9px 20px;border-radius:100px;font-size:0.85rem;font-weight:700;text-decoration:none;transition:background .15s"
+           onmouseover="this.style.background='#d97706'" onmouseout="this.style.background='#f59e0b'">
+          <i class="fa-solid fa-shield-halved"></i> Verify Now
+        </a>
+        <button onclick="document.getElementById('phoneVerifyBanner').style.display='none'"
+                style="background:none;border:none;cursor:pointer;color:#b45309;font-size:1.2rem;padding:4px;line-height:1;opacity:0.7"
+                title="Dismiss">×</button>
+      </div>
+    </div>
+  </div>
+</div>
+<?php endif; ?>
 <style>
 .profile-3col {
   display: grid;
@@ -200,6 +253,19 @@ require_once 'includes/header.php';
 .saved-scroll::-webkit-scrollbar { width: 4px; }
 .saved-scroll::-webkit-scrollbar-track { background: transparent; }
 .saved-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+/* Following section */
+.following-grid { display:flex;flex-direction:column;gap:12px;max-height:520px;overflow-y:auto;padding-right:4px }
+.following-card { display:flex;gap:14px;align-items:center;padding:14px;border-radius:14px;border:1px solid var(--border);background:var(--cream);transition:all .25s ease }
+.following-card:hover { box-shadow:0 4px 16px rgba(0,0,0,.08);transform:translateY(-1px) }
+.following-card-avatar { width:52px;height:52px;min-width:52px;border-radius:50%;overflow:hidden;background:var(--pistachio-pale);display:flex;align-items:center;justify-content:center;font-size:1.2rem;font-weight:700;color:var(--pistachio-dark);border:2.5px solid var(--border);flex-shrink:0 }
+.following-card-avatar img { width:100%;height:100%;object-fit:cover;border-radius:50%;display:block }
+.following-card-info { flex:1;min-width:0 }
+.following-card-name { font-size:0.92rem;font-weight:700;color:var(--ink);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
+.following-card-meta { font-size:0.78rem;color:var(--ink-muted);margin-top:3px;display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.following-card-bio { font-size:0.78rem;color:var(--ink-faint);margin-top:4px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden }
+.following-unfollow-btn { display:inline-flex;align-items:center;gap:5px;background:transparent;border:1.5px solid var(--border-dark);color:var(--ink-muted);padding:6px 14px;border-radius:100px;font-size:0.78rem;font-weight:600;cursor:pointer;transition:all .15s;flex-shrink:0;white-space:nowrap }
+.following-unfollow-btn:hover { border-color:#e74c3c;color:#e74c3c;background:rgba(231,76,60,.06) }
+.following-card.removing { opacity:0;transform:translateX(20px) scale(0.95);max-height:0;margin:0;padding:0;overflow:hidden;border-width:0 }
 </style>
 <?php
 $saved_posts_q = $conn->query("
@@ -216,6 +282,30 @@ while ($r = $saved_posts_q->fetch_assoc()) $saved_posts[] = $r;
 // Only count comments/saves where the post still exists
 $comment_count = $conn->query("SELECT COUNT(*) as c FROM comments cm INNER JOIN posts p ON cm.post_id=p.id WHERE cm.user_id=$uid_p")->fetch_assoc()['c'];
 $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JOIN posts p ON sp.post_id=p.id WHERE sp.user_id=$uid_p")->fetch_assoc()['c'];
+
+// Following authors
+$conn->query("CREATE TABLE IF NOT EXISTS `author_follows` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `follower_id` INT NOT NULL,
+  `following_id` INT NOT NULL,
+  `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY `unique_follow` (`follower_id`, `following_id`),
+  INDEX idx_follower (`follower_id`),
+  INDEX idx_following (`following_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+$following_q = $conn->query("
+  SELECT u.id, u.name, u.username, u.bio, u.profile_image, u.role, af.created_at as followed_at,
+         (SELECT COUNT(*) FROM author_follows WHERE following_id=u.id) as follower_count,
+         (SELECT COUNT(*) FROM posts WHERE author_id=u.id AND status='published') as post_count
+  FROM author_follows af
+  INNER JOIN users u ON af.following_id=u.id
+  WHERE af.follower_id=$uid_p
+  ORDER BY af.created_at DESC
+");
+$following_list = [];
+while ($f = $following_q->fetch_assoc()) $following_list[] = $f;
+$following_count = count($following_list);
 
 ?>
 
@@ -264,6 +354,7 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
         <div class="profile-stats">
           <div><div class="profile-stat-num"><?= $saved_count ?></div><div class="profile-stat-lbl">Saved Posts</div></div>
           <div><div class="profile-stat-num"><?= $comment_count ?></div><div class="profile-stat-lbl">Comments</div></div>
+          <div><div class="profile-stat-num"><?= $following_count ?></div><div class="profile-stat-lbl">Following</div></div>
           <div><div class="profile-stat-num"><?= date('M Y', strtotime($user['created_at'])) ?></div><div class="profile-stat-lbl">Joined</div></div>
         </div>
       </div>
@@ -395,7 +486,8 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
               r.onload = function(e) {
                 document.getElementById('coverImageThumb').src = e.target.result;
                 document.getElementById('coverImagePreview').style.display = 'block';
-              };
+              }
+              ;
               r.readAsDataURL(f);
             });
             </script>
@@ -404,12 +496,55 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
               <input type="text" name="name" class="form-input" value="<?= htmlspecialchars($user['name']) ?>" required />
             </div>
             <div class="form-group">
-              <label class="form-label">Email</label>
-              <input type="email" class="form-input" value="<?= htmlspecialchars($user['email']) ?>" disabled style="background:var(--cream)" />
-              <div style="font-size:0.8rem;color:var(--ink-muted);margin-top:4px">Email cannot be changed</div>
+              <label class="form-label" style="display:flex;align-items:center;justify-content:space-between">
+                <span>Email</span>
+                <?php if (!empty($user['is_verified'])): ?>
+                <span style="display:inline-flex;align-items:center;gap:5px;background:#dcfce7;color:#166534;padding:3px 10px;border-radius:100px;font-size:0.72rem;font-weight:700;letter-spacing:0.04em">
+                  <i class="fa-solid fa-circle-check" style="font-size:0.7rem"></i> VERIFIED
+                </span>
+                <?php else: ?>
+                <span style="display:inline-flex;align-items:center;gap:5px;background:#fef9c3;color:#854d0e;padding:3px 10px;border-radius:100px;font-size:0.72rem;font-weight:700;letter-spacing:0.04em">
+                  <i class="fa-solid fa-triangle-exclamation" style="font-size:0.7rem"></i> UNVERIFIED
+                </span>
+                <?php endif; ?>
+              </label>
+              <div style="position:relative">
+                <input type="email" class="form-input" value="<?= htmlspecialchars($user['email']) ?>"
+                       disabled style="background:var(--cream);padding-right:44px" />
+                <?php if (!empty($user['is_verified'])): ?>
+                <span style="position:absolute;right:14px;top:50%;transform:translateY(-50%);color:#16a34a;font-size:1rem" title="Email verified">
+                  <i class="fa-solid fa-circle-check"></i>
+                </span>
+                <?php else: ?>
+                <span style="position:absolute;right:14px;top:50%;transform:translateY(-50%);color:#ca8a04;font-size:1rem" title="Email not verified">
+                  <i class="fa-solid fa-triangle-exclamation"></i>
+                </span>
+                <?php endif; ?>
+              </div>
+              <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:5px">
+                Email cannot be changed.
+                <?php if (empty($user['is_verified'])): ?>
+                <a href="<?= SITE_URL ?>/verify-email-pending.php" style="color:#d97706;font-weight:600">Resend verification email →</a>
+                <?php endif; ?>
+              </div>
             </div>
             <div class="form-group">
-              <label class="form-label">Mobile Number <span style="color:#e53935;font-size:0.85rem">*</span></label>
+              <label class="form-label" style="display:flex;align-items:center;justify-content:space-between">
+                <span>Mobile Number <span style="color:#e53935;font-size:0.85rem">*</span></span>
+                <?php if (!empty($user['phone_verified'])): ?>
+                <span style="display:inline-flex;align-items:center;gap:5px;background:#dcfce7;color:#166534;padding:3px 10px;border-radius:100px;font-size:0.72rem;font-weight:700;letter-spacing:0.04em">
+                  <i class="fa-solid fa-circle-check" style="font-size:0.7rem"></i> VERIFIED
+                </span>
+                <?php elseif (!empty($user['phone'])): ?>
+                <span style="display:inline-flex;align-items:center;gap:5px;background:#fef9c3;color:#854d0e;padding:3px 10px;border-radius:100px;font-size:0.72rem;font-weight:700;letter-spacing:0.04em">
+                  <i class="fa-solid fa-triangle-exclamation" style="font-size:0.7rem"></i> UNVERIFIED
+                </span>
+                <?php else: ?>
+                <span style="display:inline-flex;align-items:center;gap:5px;background:#fef2f2;color:#991b1b;padding:3px 10px;border-radius:100px;font-size:0.72rem;font-weight:700;letter-spacing:0.04em">
+                  <i class="fa-solid fa-circle-xmark" style="font-size:0.7rem"></i> NOT ADDED
+                </span>
+                <?php endif; ?>
+              </label>
               <?php
                 $stored_phone = $user['phone'] ?? '';
                 $profile_dial_code = '+91'; $profile_dial_flag = '🇮🇳'; $profile_local = '';
@@ -441,9 +576,13 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
                 </div>
                 <input type="hidden" id="ccDialCode" value="<?= $profile_dial_code ?>">
                 <input type="tel" class="form-input cc-number-input" id="ccNumberInput"
-                  placeholder="98765 43210"
+                  placeholder="Enter 10-digit mobile number"
                   value="<?= htmlspecialchars($profile_local) ?>"
-                  inputmode="numeric" autocomplete="tel-national">
+                  inputmode="numeric"
+                  maxlength="10"
+                  pattern="[0-9]{10}"
+                  autocomplete="tel-national"
+                  oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0,10)">
                 <input type="hidden" name="phone" id="ccPhoneFull">
               </div>
               <div style="font-size:0.8rem;color:var(--ink-muted);margin-top:6px">
@@ -599,6 +738,56 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
           <?php endif; ?>
         </div>
 
+        <!-- Following Authors -->
+        <div style="background:var(--white);border-radius:var(--radius-md);padding:32px;border:1px solid var(--border);margin-bottom:24px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px">
+            <h2 style="font-size:1.3rem;margin:0">👥 Following</h2>
+            <span style="background:var(--cream);color:var(--ink-muted);font-size:0.8rem;font-weight:600;padding:4px 12px;border-radius:100px;border:1px solid var(--border)" id="followingCountBadge"><?= $following_count ?> author<?= $following_count !== 1 ? 's' : '' ?></span>
+          </div>
+          <?php if (!empty($following_list)): ?>
+          <div class="following-grid saved-scroll" id="followingGrid">
+            <?php foreach ($following_list as $fa): ?>
+            <div class="following-card" id="follow-card-<?= $fa['id'] ?>">
+              <a href="<?= SITE_URL ?>/author.php?id=<?= $fa['id'] ?>" class="following-card-avatar" style="text-decoration:none">
+                <?php if ($fa['profile_image']): ?>
+                <img src="<?= UPLOADS_URL . htmlspecialchars($fa['profile_image']) ?>" alt="" />
+                <?php else: ?>
+                <?= strtoupper(substr($fa['name'], 0, 1)) ?>
+                <?php endif; ?>
+              </a>
+              <div class="following-card-info">
+                <a href="<?= SITE_URL ?>/author.php?id=<?= $fa['id'] ?>" style="text-decoration:none">
+                  <div class="following-card-name"><?= htmlspecialchars($fa['name']) ?></div>
+                </a>
+                <?php if (!empty($fa['username'])): ?>
+                <div style="font-size:0.78rem;color:var(--pistachio-dark);font-weight:600;margin-top:1px">@<?= htmlspecialchars($fa['username']) ?></div>
+                <?php endif; ?>
+                <div class="following-card-meta">
+                  <span>📝 <?= $fa['post_count'] ?> post<?= $fa['post_count'] != 1 ? 's' : '' ?></span>
+                  <span>·</span>
+                  <span>👥 <?= $fa['follower_count'] ?> follower<?= $fa['follower_count'] != 1 ? 's' : '' ?></span>
+                </div>
+                <?php if (!empty($fa['bio'])): ?>
+                <div class="following-card-bio"><?= htmlspecialchars(mb_substr($fa['bio'], 0, 80)) ?></div>
+                <?php endif; ?>
+              </div>
+              <button class="following-unfollow-btn" data-author-id="<?= $fa['id'] ?>" title="Unfollow <?= htmlspecialchars($fa['name']) ?>">
+                <i class="fa-solid fa-user-check" style="font-size:0.7rem"></i>
+                Following
+              </button>
+            </div>
+            <?php endforeach; ?>
+          </div>
+          <?php else: ?>
+          <div style="text-align:center;padding:40px 20px;background:var(--cream);border-radius:12px;border:1px dashed var(--border)">
+            <div style="font-size:2.5rem;margin-bottom:12px">👥</div>
+            <div style="font-weight:600;color:var(--ink);margin-bottom:6px">Not following anyone yet</div>
+            <div style="font-size:0.85rem;color:var(--ink-muted);margin-bottom:16px;line-height:1.5">Follow your favourite authors to stay updated with their latest posts.</div>
+            <a href="<?= SITE_URL ?>/blog.php" class="btn btn-primary btn-sm">Discover Authors</a>
+          </div>
+          <?php endif; ?>
+        </div>
+
         <!-- Appearance — only for subscribers -->
         <?php if ($user['role'] === 'subscriber'): ?>
         <div style="background:var(--white);border-radius:var(--radius-md);padding:28px;border:1px solid var(--border);margin-bottom:24px">
@@ -628,7 +817,19 @@ $saved_count   = $conn->query("SELECT COUNT(*) as c FROM saved_posts sp INNER JO
     </div><!-- end 3col grid -->
   </div>
 </section>
+<script>
+document.getElementById('ccNumberInput').addEventListener('input', function() {
+  let val = this.value.replace(/\D/g, '');
+  if (val.length > 10) val = val.slice(0, 10);
+  this.value = val;
 
+  if (val.length > 0 && val.length < 10) {
+    this.style.borderColor = '#e53e3e';
+  } else {
+    this.style.borderColor = '';
+  }
+});
+</script>
 <?php require_once 'includes/footer.php'; ?>
 <style>
 .phone-cc-wrap{display:flex;gap:0;align-items:stretch;border:1.5px solid var(--border-dark,#d1d5db);border-radius:10px;overflow:visible;background:var(--white,#fff);transition:border-color .15s,box-shadow .15s;position:relative}
@@ -775,5 +976,56 @@ buildList('');
     else { html.setAttribute('data-theme', 'dark'); localStorage.setItem(KEY, 'dark'); }
     syncBtn();
   });
+})();
+
+// ── Following section: Unfollow handler ──────────────────────────────────────
+(function() {
+  document.querySelectorAll('.following-unfollow-btn').forEach(function(btn) {
+    btn.addEventListener('click', async function() {
+      var authorId = btn.dataset.authorId;
+      var card = document.getElementById('follow-card-' + authorId);
+      var name = card ? card.querySelector('.following-card-name')?.textContent || 'this author' : 'this author';
+
+      if (!confirm('Unfollow ' + name + '?')) return;
+
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin" style="font-size:0.7rem"></i> Unfollowing…';
+
+      try {
+        var fd = new FormData();
+        fd.append('action', 'toggle_follow');
+        fd.append('author_id', authorId);
+        var res = await fetch('<?= SITE_URL ?>/author.php?id=' + authorId, { method: 'POST', body: fd });
+        var data = await res.json();
+
+        if (card) {
+          card.style.maxHeight = card.offsetHeight + 'px';
+          card.classList.add('removing');
+          setTimeout(function() { card.remove(); updateFollowingCount(); }, 350);
+        }
+      } catch (e) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-user-check" style="font-size:0.7rem"></i> Following';
+      }
+    });
+  });
+
+  function updateFollowingCount() {
+    var grid = document.getElementById('followingGrid');
+    var remaining = grid ? grid.querySelectorAll('.following-card:not(.removing)').length : 0;
+    var badge = document.getElementById('followingCountBadge');
+    if (badge) badge.textContent = remaining + ' author' + (remaining !== 1 ? 's' : '');
+    // Update header stat
+    document.querySelectorAll('.profile-stat-lbl').forEach(function(lbl) {
+      if (lbl.textContent.trim() === 'Following') {
+        var numEl = lbl.previousElementSibling;
+        if (numEl) numEl.textContent = remaining;
+      }
+    });
+    // Show empty state if no more following
+    if (remaining === 0 && grid) {
+      grid.outerHTML = '<div style="text-align:center;padding:40px 20px;background:var(--cream);border-radius:12px;border:1px dashed var(--border)"><div style="font-size:2.5rem;margin-bottom:12px">👥</div><div style="font-weight:600;color:var(--ink);margin-bottom:6px">Not following anyone yet</div><div style="font-size:0.85rem;color:var(--ink-muted);margin-bottom:16px;line-height:1.5">Follow your favourite authors to stay updated with their latest posts.</div><a href="<?= SITE_URL ?>/blog.php" class="btn btn-primary btn-sm">Discover Authors</a></div>';
+    }
+  }
 })();
 </script>

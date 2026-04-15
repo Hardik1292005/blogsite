@@ -1,6 +1,47 @@
 <?php
 require_once 'config/database.php';
+$conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified TINYINT(1) DEFAULT 0");
+$conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS verify_token VARCHAR(64) DEFAULT NULL");
+$conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS verify_token_expires DATETIME DEFAULT NULL");
+// ── Gibberish domain detector ─────────────────────────────────────────────
+function _isGibberishEmailDomain(string $domain): bool {
+    // Extract the main domain name part (before the last dot)
+    $parts = explode('.', $domain);
+    $sld   = $parts[0]; // e.g. "ljsgfjshgjsf" from "ljsgfjshgjsf.com"
 
+    if (strlen($sld) < 2) return true;
+
+    $lower = strtolower($sld);
+
+    // 1. Vowel ratio — real words always have vowels
+    $vowels     = preg_match_all('/[aeiou]/', $lower);
+    $vowelRatio = strlen($lower) > 0 ? $vowels / strlen($lower) : 0;
+    if (strlen($lower) >= 6 && $vowelRatio < 0.15) return true;
+
+    // 2. Max consecutive consonants — 5+ = gibberish
+    $maxRun = 0;
+    $run    = 0;
+    for ($i = 0; $i < strlen($lower); $i++) {
+        if (preg_match('/[bcdfghjklmnpqrstvwxyz]/', $lower[$i])) {
+            $run++;
+            if ($run > $maxRun) $maxRun = $run;
+        } else {
+            $run = 0;
+        }
+    }
+    if ($maxRun >= 5) return true;
+
+    // 3. Same character repeated 4+ times in a row
+    if (preg_match('/(.)\1{3,}/', $lower)) return true;
+
+    // 4. Local part starting with a digit is suspicious
+    if (preg_match('/^\d/', $sld)) return true;
+
+    // 5. Domain too short (1–2 chars before dot = not real)
+    if (strlen($sld) <= 2) return true;
+
+    return false;
+}
 // Ensure username column exists before any query uses it
 $conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(50) DEFAULT NULL");
 
@@ -18,36 +59,67 @@ if (isLoggedIn()) {
 
 $mode = $_GET['mode'] ?? 'login';
 $error = '';
+$error_type = ''; // 'blocked' | 'deleted' | 'invalid'
 $success = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verifyCsrf($_POST['csrf_token'] ?? '')) {
         $error = 'Security token mismatch. Please try again.';
+        $error_type = 'invalid';
     } elseif ($_POST['action'] === 'login') {
         $identifier = sanitize($conn, trim($_POST['email'] ?? ''));
         $password   = $_POST['password'] ?? '';
+
         // Ensure username column exists (safe for fresh installs)
         $conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(50) DEFAULT NULL");
-        // Allow login via email OR username
+
         $id_esc = $conn->real_escape_string($identifier);
-        $user = $conn->query(
-            "SELECT * FROM users WHERE (email='$id_esc' OR username='$id_esc') AND is_blocked=0 LIMIT 1"
+
+        // ── Step 1: Check if account exists at all (no is_blocked filter) ──
+        $user_any = $conn->query(
+            "SELECT * FROM users WHERE (email='$id_esc' OR username='$id_esc') LIMIT 1"
         )->fetch_assoc();
-        if ($user && password_verify($password, $user['password'])) {
-            $_SESSION['user_id'] = $user['id'];
-            $_SESSION['name']    = $user['name'];
-            $_SESSION['email']   = $user['email'];
-            $_SESSION['role']    = $user['role'];
+
+        if (!$user_any) {
+            // No account found with this email/username at all
+            // Could be wrong credentials OR a deleted account — we show a helpful message
+            $error = 'No account was found with this email or username. It may have been removed or never existed.';
+            $error_type = 'deleted';
+
+        } elseif ((int)$user_any['is_blocked'] === 1) {
+            // ── Account is BLOCKED ──
+            $error = 'Your account has been suspended due to a violation of our community guidelines or reports from other users. If you believe this is a mistake, please contact our support team to appeal.';
+            $error_type = 'blocked';
+
+        } elseif (!password_verify($password, $user_any['password'])) {
+            // ── Wrong password ──
+            $error = 'Invalid email/username or password. Please try again.';
+            $error_type = 'invalid';
+        } elseif ((int)$user_any['is_verified'] === 0) {
+    $_SESSION['pending_verify_email'] = $user_any['email'];
+    $_SESSION['pending_verify_name']  = $user_any['name'];
+    $error = 'Please verify your email address before signing in.';
+    $error_type = 'unverified';
+    // Add a resend link in the error display
+        } else {
+            // ── All good — log the user in ──
+            $_SESSION['user_id'] = $user_any['id'];
+            $_SESSION['name']    = $user_any['name'];
+            $_SESSION['email']   = $user_any['email'];
+           $_SESSION['role']    = $user_any['role'];
+            // Notify user to verify phone if not yet done
+            if (empty($user_any['phone']) || empty($user_any['phone_verified'])) {
+                $_SESSION['notify_verify_phone'] = true;
+            }
             if ($redirect_to) {
                 redirect(SITE_URL . '/' . ltrim($redirect_to, '/'));
-            } elseif (in_array($user['role'], ['admin','editor','author'])) {
+            } elseif (in_array($user_any['role'], ['admin','editor','author'])) {
                 redirect(SITE_URL . '/admin/');
             } else {
                 redirect(SITE_URL);
             }
-        } else {
-            $error = 'Invalid email/username or password. Please try again.';
         }
+
     } elseif ($_POST['action'] === 'register') {
         $name     = trim($_POST['name'] ?? '');
         $username = trim(strtolower($_POST['username'] ?? ''));
@@ -56,14 +128,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $confirm  = $_POST['confirm_password'] ?? '';
 
         // ── Full Name validation ────────────────────────────────────
-        // Rules: 1st char capital alphabet, rest lowercase alpha only, 1-2 words, NOT unique
         $name_esc = $conn->real_escape_string($name);
         if (strlen($name) < 2) {
             $error = 'Full name must be at least 2 characters.';
         } elseif (strlen($name) > 50) {
             $error = 'Full name must not exceed 50 characters.';
-        } elseif (!preg_match('/^[A-Z][a-z]+( [A-Z][a-z]+)?$/', $name)) {
-            $error = 'Full name must start with a capital letter, use letters only, and have at most first and last name (e.g. John Smith).';
+        } elseif (!preg_match('/^[A-Z][a-z]+( [A-Z][a-z]*)*$/', $name)) {
+            $error = 'Full name must start with a capital letter and contain only letters (e.g. John, John Smith, John Michael Smith).';
         }
         // ── Username validation (mandatory, unique) ────────────────
         elseif ($username === '') {
@@ -77,44 +148,126 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($conn->query("SELECT id FROM users WHERE username='" . $conn->real_escape_string($username) . "'")->num_rows > 0) {
             $error = 'This username is already taken. Please choose a different one.';
         }
-        // ── Email validation ─────────────────────────────────────────
-        // Rules: first char alpha, rest alphanumeric before @, only alpha after @, alphanumeric domain after dot
-        elseif (!preg_match('/^[a-zA-Z][a-zA-Z0-9]*@[a-zA-Z]+\.[a-zA-Z0-9]+$/', $email)) {
-            $error = 'Email must start with a letter, use letters/numbers before @, only letters after @, and a valid domain (e.g. john@example.com).';
-        } elseif (strlen($email) > 150) {
-            $error = 'Email address is too long.';
-        } elseif ($conn->query("SELECT id FROM users WHERE email='" . $conn->real_escape_string($email) . "'")->num_rows > 0) {
+        // ── Email validation — TLD capped at 15 chars ──
+        elseif (strlen($email) > 150) {
+            $error = 'Email address is too long.';// ── Clean up expired unverified registrations so user can re-register ──
+$email_esc_pre = $conn->real_escape_string($email);
+$old_unverified = $conn->query(
+    "SELECT id FROM users 
+     WHERE email='$email_esc_pre' 
+     AND is_verified=0 
+     AND (verify_token_expires IS NULL OR verify_token_expires < NOW())"
+)->fetch_assoc();
+
+if ($old_unverified) {
+    $conn->query("DELETE FROM users WHERE id=" . (int)$old_unverified['id']);
+}
+// ─────────────────────────────────────────────────────────────────────
+        } elseif (
+            !preg_match('/^[^@]+@[^@]+\.([a-zA-Z]{2,15})$/', $email, $m) ||
+            !filter_var($email, FILTER_VALIDATE_EMAIL)
+        ) {
+            $error = 'Please enter a valid email address (e.g. john@example.com).';
+       } elseif ($conn->query("SELECT id FROM users WHERE email='" . $conn->real_escape_string($email) . "' AND is_verified=1")->num_rows > 0) 
+       {
             $error = 'An account with this email already exists. Try signing in instead.';
+        } elseif (preg_match('/^[^a-zA-Z]/', substr($email, 0, strpos($email, '@')))) {
+            $error = 'Email address must start with a letter (e.g. john@gmail.com).';
+        } elseif (_isGibberishEmailDomain(strtolower(substr($email, strpos($email, '@') + 1)))) {
+            $error = 'This email domain does not look real. Please use a trusted provider like Gmail, Outlook, or Yahoo.';
+        } elseif (!checkdnsrr(substr($email, strpos($email, '@') + 1), 'MX') && !checkdnsrr(substr($email, strpos($email, '@') + 1), 'A')) {
+            $error = 'This email domain does not exist. Please use a valid email address (e.g. gmail.com, yahoo.com).';
         }
         // ── Password validation ──────────────────────────────────────
-        // Rules: 1st char capital alpha, then lowercase alpha, then numbers/special chars, min 6
         elseif (strlen($password) < 6) {
             $error = 'Password must be at least 6 characters.';
         } elseif (!preg_match('/^[A-Z][a-z]+[^a-zA-Z]+$/', $password)) {
             $error = 'Password must start with a capital letter, followed by lowercase letters, then numbers or special characters (e.g. John@123).';
         } elseif ($password !== $confirm) {
             $error = 'Passwords do not match.';
-        } else {
+       } else {
             $conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(20) DEFAULT NULL");
             $conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(50) DEFAULT NULL");
+            $conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified TINYINT(1) DEFAULT 0");
+            $conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS verify_token VARCHAR(64) DEFAULT NULL");
+            $conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS verify_token_expires DATETIME DEFAULT NULL");
+
             $hashed    = password_hash($password, PASSWORD_BCRYPT);
             $name_esc  = $conn->real_escape_string($name);
             $email_esc = $conn->real_escape_string($email);
             $uname_esc = $username !== '' ? "'" . $conn->real_escape_string($username) . "'" : 'NULL';
-            $conn->query("INSERT INTO users (name, username, email, password, role) VALUES ('$name_esc', $uname_esc, '$email_esc', '$hashed', 'subscriber')");
-            $_SESSION['user_id'] = $conn->insert_id;
-            $_SESSION['name']    = $name;
-            $_SESSION['email']   = $email;
-            $_SESSION['role']    = 'subscriber';
+
+            // Generate secure verification token
+            $token         = bin2hex(random_bytes(32));
+            $token_esc     = $conn->real_escape_string($token);
+            $token_expires = date('Y-m-d H:i:s', strtotime('+24 hours'));
+
+            $conn->query("INSERT INTO users (name, username, email, password, role, is_verified, verify_token, verify_token_expires)
+                          VALUES ('$name_esc', $uname_esc, '$email_esc', '$hashed', 'subscriber', 0, '$token_esc', '$token_expires')");
+            $new_user_id = $conn->insert_id;
+
+            // Send verification email
+            $verify_link = SITE_URL . '/verify-email.php?token=' . $token;
+            $site_name   = siteName();
+
+            $email_subject = "✅ Verify your email — {$site_name}";
+            $email_body    = "
+            <div style='font-family:Arial,sans-serif;max-width:560px;margin:0 auto;background:#f9f9f9;padding:32px;border-radius:12px'>
+              <div style='text-align:center;margin-bottom:24px'>
+                <h2 style='color:#1a3a1a;margin:0'>✉️ Verify Your Email</h2>
+              </div>
+              <div style='background:#fff;border-radius:10px;padding:28px;border:1px solid #e0e0e0'>
+                <p style='color:#333;font-size:1rem;margin-top:0'>Hi <strong>" . htmlspecialchars($name) . "</strong>,</p>
+                <p style='color:#555;line-height:1.6'>
+                  Thanks for signing up at <strong>{$site_name}</strong>!
+                  Please verify your email address by clicking the button below.
+                </p>
+                <div style='text-align:center;margin:32px 0'>
+                  <a href='{$verify_link}'
+                     style='background:#4a7a4a;color:#fff;padding:14px 36px;border-radius:100px;
+                            text-decoration:none;font-weight:700;font-size:1rem;display:inline-block;
+                            box-shadow:0 4px 14px rgba(74,122,74,0.35)'>
+                    ✅ Verify My Email Address
+                  </a>
+                </div>
+                <p style='color:#888;font-size:0.82rem;margin-bottom:0;line-height:1.6'>
+                  This link expires in <strong>24 hours</strong>.<br>
+                  If you didn't create this account, you can safely ignore this email.
+                </p>
+                <div style='margin-top:16px;padding:12px 16px;background:#f5f5f5;border-radius:8px;word-break:break-all'>
+                  <span style='font-size:0.75rem;color:#888'>Or copy this link: </span><br>
+                  <a href='{$verify_link}' style='font-size:0.75rem;color:#4a7a4a'>{$verify_link}</a>
+                </div>
+              </div>
+              <p style='text-align:center;color:#aaa;font-size:0.75rem;margin-top:20px'>
+                © " . date('Y') . " {$site_name}. All rights reserved.
+              </p>
+            </div>";
+
+            // Send using your mailer
+            $email_sent = false;
+            try {
+                require_once __DIR__ . '/includes/mailer.php';
+                $email_sent = sendMail($email, $email_subject, $email_body);
+            } catch (Exception $e) {
+                $email_sent = false;
+            }
+
+            // Notify admins
             try {
                 require_once __DIR__ . '/includes/notify.php';
                 notifyAdmins($conn, 'new_user',
                     '👤 New User Registered',
-                    $name . ' (' . $email . ') just joined',
+                    $name . ' (' . $email . ') just joined — awaiting email verification',
                     SITE_URL . '/admin/users.php'
                 );
             } catch (Exception $e) {}
-            redirect(SITE_URL . '/verify-phone.php');
+
+            // Store email in session for the pending page
+            $_SESSION['pending_verify_email'] = $email;
+            $_SESSION['pending_verify_name']  = $name;
+
+            redirect(SITE_URL . '/verify-email-pending.php' . ($email_sent ? '' : '?resend=1'));
         }
         $mode = 'register';
     }
@@ -141,6 +294,86 @@ $page_title = $mode === 'register' ? 'Create Account' : 'Sign In';
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
   <link rel="stylesheet" href="<?= SITE_URL ?>/assets/css/style.css" />
   <link rel="stylesheet" href="<?= SITE_URL ?>/assets/css/dark-mode.css" />
+  <style>
+    /* ── Custom alert styles for blocked / deleted states ── */
+    .flash-blocked {
+      background: linear-gradient(135deg, #fff3cd, #ffeaa7);
+      border: 1.5px solid #f6c90e;
+      border-left: 5px solid #d97706;
+      color: #7c4a00;
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 20px;
+      font-size: 0.9rem;
+      line-height: 1.6;
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+    }
+    .flash-blocked-icon {
+      font-size: 1.5rem;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .flash-deleted {
+      background: linear-gradient(135deg, #fce4ec, #f8d7da);
+      border: 1.5px solid #f48fb1;
+      border-left: 5px solid #c62828;
+      color: #7f0000;
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 20px;
+      font-size: 0.9rem;
+      line-height: 1.6;
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+    }
+    .flash-deleted-icon {
+      font-size: 1.5rem;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .flash-alert-title {
+      font-weight: 700;
+      font-size: 0.95rem;
+      margin-bottom: 4px;
+      display: block;
+    }
+    .flash-alert-body {
+      display: block;
+      opacity: 0.9;
+    }
+    .flash-alert-action {
+      display: inline-block;
+      margin-top: 10px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 5px 14px;
+      border-radius: 100px;
+      text-decoration: none;
+      transition: opacity .15s;
+    }
+    .flash-alert-action:hover { opacity: 0.8; }
+    .flash-blocked .flash-alert-action {
+      background: #d97706;
+      color: #fff;
+    }
+    .flash-deleted .flash-alert-action {
+      background: #c62828;
+      color: #fff;
+    }
+    [data-theme="dark"] .flash-blocked {
+      background: linear-gradient(135deg, #2a1f00, #362800);
+      border-color: #d97706;
+      color: #fbbf24;
+    }
+    [data-theme="dark"] .flash-deleted {
+      background: linear-gradient(135deg, #2a0000, #3d0000);
+      border-color: #c62828;
+      color: #fca5a5;
+    }
+  </style>
 </head>
 <body>
 <div class="auth-page">
@@ -157,7 +390,52 @@ $page_title = $mode === 'register' ? 'Create Account' : 'Sign In';
     <h1 class="auth-title">Welcome Back</h1>
     <p class="auth-subtitle">Sign in to your account to continue</p>
 
-    <?php if($error): ?><div class="flash flash-error"><?= $error ?></div><?php endif; ?>
+    <?php if($error && $error_type === 'blocked'): ?>
+    <!-- ── BLOCKED account alert ── -->
+    <div class="flash-blocked">
+      <span class="flash-blocked-icon">🚫</span>
+      <div>
+        <span class="flash-alert-title">Account Suspended</span>
+        <span class="flash-alert-body"><?= htmlspecialchars($error) ?></span>
+        <a href="<?= SITE_URL ?>/contact.php" class="flash-alert-action">
+          <i class="fa-solid fa-envelope" style="font-size:0.75rem"></i> Contact Support
+        </a>
+      </div>
+    </div>
+
+    <?php elseif($error && $error_type === 'deleted'): ?>
+    <!-- ── DELETED account alert ── -->
+    <div class="flash-deleted">
+      <span class="flash-deleted-icon">⚠️</span>
+      <div>
+        <span class="flash-alert-title">Account Not Found</span>
+        <span class="flash-alert-body"><?= htmlspecialchars($error) ?></span>
+        <a href="login.php?mode=register" class="flash-alert-action">
+          <i class="fa-solid fa-user-plus" style="font-size:0.75rem"></i> Create New Account
+        </a>
+      </div>
+    </div>
+
+    <?php elseif($error && $error_type === 'unverified'): ?>
+    <!-- ── UNVERIFIED email alert ── -->
+    <div style="background:linear-gradient(135deg,#eff6ff,#dbeafe);border:1.5px solid #93c5fd;border-left:5px solid #2563eb;color:#1e3a8a;border-radius:12px;padding:16px 18px;margin-bottom:20px;font-size:0.9rem;line-height:1.6;display:flex;gap:12px;align-items:flex-start">
+      <span style="font-size:1.5rem;flex-shrink:0;margin-top:1px">✉️</span>
+      <div>
+        <span style="font-weight:700;font-size:0.95rem;margin-bottom:4px;display:block">Email Not Verified</span>
+        <span style="display:block;opacity:0.9">Please verify your email address before signing in. Check your inbox for the verification link.</span>
+        <?php if (!empty($_SESSION['pending_verify_email'])): ?>
+        <a href="<?= SITE_URL ?>/verify-email-pending.php" style="display:inline-block;margin-top:10px;font-size:0.82rem;font-weight:600;padding:5px 14px;border-radius:100px;text-decoration:none;background:#2563eb;color:#fff;transition:opacity .15s">
+          <i class="fa-solid fa-rotate-right" style="font-size:0.75rem"></i> Resend Verification Email
+        </a>
+        <?php endif; ?>
+      </div>
+    </div>
+
+    <?php elseif($error): ?>
+    <!-- ── Standard error (wrong password etc.) ── -->
+    <div class="flash flash-error"><?= htmlspecialchars($error) ?></div>
+    <?php endif; ?>
+
     <?php if($success): ?><div class="flash flash-success"><?= $success ?></div><?php endif; ?>
 
     <form method="POST">
@@ -307,7 +585,6 @@ $page_title = $mode === 'register' ? 'Create Account' : 'Sign In';
       }
 
       // ── Full Name ─────────────────────────────────────────────────
-      // Rules: 1st char capital alpha, rest lowercase alpha, max 2 words, NOT unique
       function validateName() {
         var v = nameInput.value.trim();
         if (!v) { clearHint('hint_name'); setState(nameInput, null); return false; }
@@ -319,8 +596,7 @@ $page_title = $mode === 'register' ? 'Create Account' : 'Sign In';
           showHint('hint_name', 'Name must not exceed 50 characters.', true);
           return setState(nameInput, true), false;
         }
-        // Pattern: Capital + lowercase letters, optional space + Capital + lowercase letters
-        if (!/^[A-Z][a-z]+( [A-Z][a-z]+)?$/.test(v)) {
+        if (!/^[A-Z][a-z]+( [A-Z][a-z]*)*$/.test(v)) {
           showHint('hint_name', 'Start with a capital letter, use letters only. E.g. "John" or "John Smith".', true);
           return setState(nameInput, true), false;
         }
@@ -329,17 +605,12 @@ $page_title = $mode === 'register' ? 'Create Account' : 'Sign In';
         return true;
       }
 
-      // Auto-capitalise first letter of each word, strip non-alpha
       nameInput.addEventListener('input', function() {
-        var pos   = nameInput.selectionStart;
         var raw   = nameInput.value;
-        // Remove anything that is not a letter or space
         var clean = raw.replace(/[^a-zA-Z ]/g, '').replace(/  +/g, ' ');
-        // Capitalise first char of each word
         clean = clean.replace(/(^| )([a-zA-Z])/g, function(m, sp, ch) {
           return sp + ch.toUpperCase();
         });
-        // Lowercase the rest of each word
         clean = clean.replace(/([A-Z][A-Z]+)/g, function(m) {
           return m.charAt(0) + m.slice(1).toLowerCase();
         });
@@ -349,11 +620,9 @@ $page_title = $mode === 'register' ? 'Create Account' : 'Sign In';
       nameInput.addEventListener('blur', validateName);
 
       // ── Username ──────────────────────────────────────────────────
-      // Rules: required; start lowercase alpha, then lowercase alpha,
-      //        then optionally numbers / special chars; all alpha must be lowercase
       function validateUsername() {
         var v = usernameInput.value.trim().toLowerCase();
-        usernameInput.value = v; // force lowercase live
+        usernameInput.value = v;
         if (!v) {
           showHint('hint_username', 'Username is required.', true);
           setState(usernameInput, true); return false;
@@ -366,7 +635,6 @@ $page_title = $mode === 'register' ? 'Create Account' : 'Sign In';
           showHint('hint_username', 'Username must not exceed 30 characters.', true);
           return setState(usernameInput, true), false;
         }
-        // Must start with lowercase alpha; then more lowercase alpha; then optionally nums/special
         if (!/^[a-z][a-z]*[0-9!@#$%^&*_\.\-]*$/.test(v)) {
           if (/[A-Z]/.test(v)) {
             showHint('hint_username', 'Username must be all lowercase.', true);
@@ -383,41 +651,215 @@ $page_title = $mode === 'register' ? 'Create Account' : 'Sign In';
       }
 
       usernameInput.addEventListener('input', function() {
-        // Strip uppercase on the fly
-        var pos = usernameInput.selectionStart;
         usernameInput.value = usernameInput.value.toLowerCase();
         validateUsername();
       });
       usernameInput.addEventListener('blur', validateUsername);
 
-      // ── Email ─────────────────────────────────────────────────────
-      // Rules: first char alpha, rest alphanumeric before @; only alpha after @; alphanumeric domain
-      function validateEmail() {
-        var v = emailInput.value.trim();
-        if (!v) { clearHint('hint_email'); setState(emailInput, null); return false; }
-        if (!/^[a-zA-Z][a-zA-Z0-9]*@[a-zA-Z]+\.[a-zA-Z0-9]+$/.test(v)) {
-          if (!/^[a-zA-Z]/.test(v)) {
-            showHint('hint_email', 'Email must start with a letter (a–z).', true);
-          } else if (!v.includes('@')) {
-            showHint('hint_email', 'Email must contain @.', true);
-          } else if (!/^[a-zA-Z][a-zA-Z0-9]*@/.test(v)) {
-            showHint('hint_email', 'Only letters and numbers allowed before @.', true);
-          } else if (!/^[a-zA-Z][a-zA-Z0-9]*@[a-zA-Z]+\./.test(v)) {
-            showHint('hint_email', 'Only letters allowed after @ (e.g. gmail, yahoo).', true);
-          } else {
-            showHint('hint_email', 'Enter a valid email (e.g. john@example.com).', true);
-          }
-          return setState(emailInput, true), false;
-        }
-        showHint('hint_email', '✓ Email format is valid', false);
-        setState(emailInput, false);
-        return true;
-      }
-      emailInput.addEventListener('input', validateEmail);
-      emailInput.addEventListener('blur', validateEmail);
+      // ── Email validation ──────────────────────────────────────────
+var EMAIL_RE = /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,15}$/;
+
+// ── Strict whitelist: ONLY these domains are accepted ────────
+var TRUSTED_DOMAINS = [
+  // Google
+  'gmail.com','googlemail.com',
+  // Microsoft
+  'outlook.com','hotmail.com','hotmail.in','hotmail.co.uk',
+  'live.com','live.in','live.co.uk','msn.com','windowslive.com',
+  // Yahoo
+  'yahoo.com','yahoo.in','yahoo.co.in','yahoo.co.uk','yahoo.com.au',
+  'yahoo.ca','yahoo.fr','yahoo.de','yahoo.es','yahoo.it',
+  'ymail.com','rocketmail.com',
+  // Apple
+  'icloud.com','me.com','mac.com',
+  // Privacy / Secure
+  'protonmail.com','proton.me','tutanota.com','tutanota.de',
+  'protonmail.ch','pm.me',
+  // Business / Other trusted
+  'zoho.com','fastmail.com','fastmail.fm','fastmail.net',
+  'mail.com','gmx.com','gmx.net','gmx.de','gmx.at','gmx.ch',
+  'aol.com','aol.in','aim.com',
+  'inbox.com','yandex.com','yandex.ru','yandex.ua',
+  // Indian providers
+  'rediffmail.com','indiatimes.com','sify.com',
+  // Regional / Carrier
+  'comcast.net','verizon.net','att.net','sbcglobal.net',
+  'bellsouth.net','cox.net','charter.net','earthlink.net',
+  'btinternet.com','virginmedia.com','sky.com',
+  'orange.fr','sfr.fr','free.fr','laposte.net',
+  't-online.de','web.de','freenet.de',
+  // Education (.edu handled separately)
+  // Tech companies
+  'amazon.com','apple.com','facebook.com','twitter.com',
+  'linkedin.com','salesforce.com','ibm.com','intel.com',
+  'cisco.com','oracle.com','sap.com','adobe.com','paypal.com',
+];
+
+// ── Disposable / fake domain patterns ───────────────────────
+var FAKE_PATTERNS = [
+  /mailinator/i, /guerrillamail/i, /sharklasers/i, /grr\.la/i,
+  /yopmail/i, /10minutemail/i, /tempmail/i, /throwam/i,
+  /trashmail/i, /dispostable/i, /maildrop/i, /spamgourmet/i,
+  /fakeinbox/i, /mailnesia/i, /mailnull/i, /spamcorner/i,
+  /getairmail/i, /filzmail/i, /throwam/i, /discard\.email/i,
+  /mintemail/i, /discardmail/i, /mailscrap/i, /tempr\.email/i,
+  /spamfree/i, /nospamfor/i, /trashmail/i, /spaml\.com/i,
+];
+
+// ── Gibberish domain detector ────────────────────────────────
+function isGibberishDomain(domain) {
+  var sld = domain.split('.').slice(0, -1).join('.');  // everything before last dot
+  if (sld.length < 2) return true;
+
+  var lower = sld.toLowerCase();
+
+  // 1. Check vowel ratio — real domains have vowels
+  var vowels = (lower.match(/[aeiou]/g) || []).length;
+  var vowelRatio = vowels / lower.length;
+  if (lower.length >= 6 && vowelRatio < 0.15) return true;  // < 15% vowels = gibberish
+
+  // 2. Check max consecutive consonants
+  var maxConsecutiveConsonants = 0;
+  var currentRun = 0;
+  for (var i = 0; i < lower.length; i++) {
+    var ch = lower[i];
+    if (/[bcdfghjklmnpqrstvwxyz]/.test(ch)) {
+      currentRun++;
+      if (currentRun > maxConsecutiveConsonants) maxConsecutiveConsonants = currentRun;
+    } else {
+      currentRun = 0;
+    }
+  }
+  if (maxConsecutiveConsonants >= 5) return true;  // 5+ consonants in a row = gibberish
+
+  // 3. Check for repeating character patterns (e.g. "aaaaa", "abababab")
+  if (/(.)\1{3,}/.test(lower)) return true;  // same char 4+ times in a row
+  if (/^([a-z]{1,3})\1{2,}$/.test(lower)) return true;  // repeating pattern
+
+  // 4. Check entropy — too many unique characters in a short string
+  var unique = new Set(lower.split('')).size;
+  if (lower.length <= 8 && unique >= lower.length - 1 && vowelRatio < 0.2) return true;
+
+  return false;
+}
+
+// ── Check if domain is a real edu/org/gov ───────────────────
+function isInstitutionalDomain(domain) {
+  var tld = domain.split('.').pop().toLowerCase();
+  // For educational, government, and org domains, do a lighter check
+  if (['edu','gov','mil','ac'].indexOf(tld) >= 0) return !isGibberishDomain(domain);
+  // For country-code .ac domains (e.g. ac.in, ac.uk)
+  if (domain.match(/\.ac\.(in|uk|jp|nz|za|id|th|ke|tz|ug|zw)$/)) return !isGibberishDomain(domain);
+  return false;
+}
+
+// ── Check if it's a believable company/business domain ──────
+function isCredibleBusinessDomain(domain) {
+  var parts  = domain.split('.');
+  var tld    = parts[parts.length - 1].toLowerCase();
+  var sld    = parts[parts.length - 2] ? parts[parts.length - 2].toLowerCase() : '';
+
+  // Must be a business TLD
+  var bizTlds = ['com','net','org','io','co','in','uk','us','ca','au','de',
+                 'fr','jp','nl','se','no','dk','fi','be','ch','at','pl',
+                 'info','biz','app','dev','ai','tech','online','digital',
+                 'cloud','email','media','agency','studio','company'];
+  if (bizTlds.indexOf(tld) < 0) return false;
+
+  // Domain name must be readable (not gibberish)
+  if (isGibberishDomain(domain)) return false;
+
+  // Must be at least 3 chars for the SLD
+  if (sld.length < 3) return false;
+
+  return true;
+}
+
+var _emailCheckTimer = null;
+
+function validateEmail() {
+  var v = emailInput.value.trim();
+  if (!v) { clearHint('hint_email'); setState(emailInput, null); return false; }
+
+  // ── Length ──
+  if (v.length > 150) {
+    showHint('hint_email', 'Email address is too long.', true);
+    return setState(emailInput, true), false;
+  }
+
+  // ── Format ──
+  if (!EMAIL_RE.test(v)) {
+    showHint('hint_email', 'Enter a valid email address (e.g. john@gmail.com).', true);
+    return setState(emailInput, true), false;
+  }
+
+  var atParts = v.split('@');
+  var local   = atParts[0];
+  var domain  = atParts[1].toLowerCase();
+
+  // ── Local part ──
+  if (/\.\./.test(local) || local.startsWith('.') || local.endsWith('.')) {
+    showHint('hint_email', 'Invalid format before @.', true);
+    return setState(emailInput, true), false;
+  }
+
+  // ── Local part must start with a letter (not number/symbol) ──
+  if (!/^[a-zA-Z]/.test(local)) {
+    showHint('hint_email', 'Email must start with a letter before @ (e.g. john@gmail.com).', true);
+    return setState(emailInput, true), false;
+  }
+
+  // ── Domain structure ──
+  if (!domain.includes('.') || domain.startsWith('.') || domain.endsWith('.')) {
+    showHint('hint_email', 'Invalid email domain (e.g. @gmail.com).', true);
+    return setState(emailInput, true), false;
+  }
+
+  // ── Fake/disposable check ──
+  for (var i = 0; i < FAKE_PATTERNS.length; i++) {
+    if (FAKE_PATTERNS[i].test(domain)) {
+      showHint('hint_email', '⚠️ Disposable or temporary emails are not allowed.', true);
+      return setState(emailInput, true), false;
+    }
+  }
+
+  // ── Check trusted domain first (fastest path) ──
+  var domainLower = domain.toLowerCase();
+  if (TRUSTED_DOMAINS.indexOf(domainLower) >= 0) {
+    showHint('hint_email', '✓ Valid email address', false);
+    setState(emailInput, false);
+    return true;
+  }
+
+  // ── Check institutional (edu/gov) ──
+  if (isInstitutionalDomain(domainLower)) {
+    showHint('hint_email', '✓ Valid institutional email', false);
+    setState(emailInput, false);
+    return true;
+  }
+
+  // ── Check credible business domain ──
+  if (isCredibleBusinessDomain(domainLower)) {
+    showHint('hint_email', '✓ Valid email address', false);
+    setState(emailInput, false);
+    return true;
+  }
+
+  // ── Gibberish / unknown domain ──
+  showHint('hint_email',
+    '⚠️ This email domain doesn\'t look real. Use a trusted provider like Gmail, Outlook, Yahoo, or your company email.',
+    true
+  );
+  return setState(emailInput, true), false;
+}
+
+emailInput.addEventListener('input', function() {
+  clearTimeout(_emailCheckTimer);
+  _emailCheckTimer = setTimeout(validateEmail, 350);
+});
+emailInput.addEventListener('blur', validateEmail);
 
       // ── Password ──────────────────────────────────────────────────
-      // Rules: 1st char = capital alpha; then lowercase alpha; then numbers/special; min 6
       function validatePass() {
         var v = passInput.value;
         if (!v) { clearHint('hint_pass'); setState(passInput, null); return false; }
@@ -501,7 +943,14 @@ document.querySelectorAll('.password-toggle-btn').forEach(btn => {
     btn.innerHTML = input.type === 'text' ? '<i class="fa-regular fa-eye-slash"></i>' : '<i class="fa-regular fa-eye"></i>';
   });
 });
-setTimeout(() => { document.querySelectorAll('.flash').forEach(a => { a.style.transition='all .5s'; a.style.opacity='0'; setTimeout(()=>a.remove(),500); }); }, 4000);
+// Only auto-dismiss the generic error flash — not blocked/deleted alerts (those are important)
+setTimeout(() => {
+  document.querySelectorAll('.flash.flash-error, .flash.flash-success').forEach(a => {
+    a.style.transition = 'all .5s';
+    a.style.opacity = '0';
+    setTimeout(() => a.remove(), 500);
+  });
+}, 4000);
 </script>
 </body>
 </html>

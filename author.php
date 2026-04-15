@@ -19,6 +19,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     $target_id  = (int)($_POST['author_id'] ?? 0);
     $current_id = (int)$_SESSION['user_id'];
     if ($target_id === $current_id || $target_id <= 0) { echo json_encode(['error' => 'Invalid']); exit; }
+    $target_row = $conn->query("SELECT role, is_blocked FROM users WHERE id=$target_id")->fetch_assoc();
+    if (!$target_row || (int)$target_row['is_blocked'] === 1) {
+        echo json_encode(['error' => 'User not found']); exit;
+    }
+    if ($_POST['action'] === 'follow') {
+        $current_role = $_SESSION['role'] ?? '';
+        $is_current_staff = in_array($current_role, ['admin','editor','author'], true);
+        if ($is_current_staff && $target_row['role'] === 'subscriber') {
+            echo json_encode(['error' => 'Staff accounts cannot follow subscribers']); exit;
+        }
+    }
 
     if ($_POST['action'] === 'follow') {
         $result = $conn->query("INSERT IGNORE INTO author_follows (follower_id, following_id) VALUES ($current_id, $target_id)");
@@ -28,6 +39,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         if ($conn->affected_rows > 0) {
             $follower_name = $conn->query("SELECT name FROM users WHERE id=$current_id")->fetch_assoc()['name'] ?? 'Someone';
             $follower_name_esc = $conn->real_escape_string($follower_name);
+
+            // Prevent duplicate: remove any existing unread new_follower notification from this same follower
+            $conn->query("DELETE FROM user_notifications
+                WHERE user_id=$target_id AND type='new_follower' AND is_read=0
+                AND message LIKE '%|uid:$current_id'");
+
             $conn->query("INSERT INTO user_notifications (user_id, type, title, message, is_read, created_at)
                 VALUES ($target_id, 'new_follower',
                         'New Follower',
@@ -38,7 +55,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $conn->query("DELETE FROM author_follows WHERE follower_id=$current_id AND following_id=$target_id");
         $following = false;
     }
-    $count = $conn->query("SELECT COUNT(*) as c FROM author_follows WHERE following_id=$target_id")->fetch_assoc()['c'];
+    $count = (int)$conn->query("
+        SELECT COUNT(DISTINCT af.follower_id) as c
+        FROM author_follows af
+        JOIN users u ON u.id = af.follower_id
+        WHERE af.following_id = $target_id AND u.is_blocked = 0
+    ")->fetch_assoc()['c'];
     echo json_encode(['success' => true, 'following' => $following, 'followers' => (int)$count]);
     exit;
 }
@@ -55,9 +77,19 @@ if (!$author || !in_array($author['role'], ['admin','editor','author'])) {
     header('Location: ' . SITE_URL . '/blog.php'); exit;
 }
 
-// Stats
-$followers_count  = (int)$conn->query("SELECT COUNT(*) as c FROM author_follows WHERE following_id=$author_id")->fetch_assoc()['c'];
-$following_count  = (int)$conn->query("SELECT COUNT(*) as c FROM author_follows WHERE follower_id=$author_id")->fetch_assoc()['c'];
+// Stats (use DISTINCT + active users so badges match follow lists)
+$followers_count  = (int)$conn->query("
+    SELECT COUNT(DISTINCT af.follower_id) as c
+    FROM author_follows af
+    JOIN users u ON u.id = af.follower_id
+    WHERE af.following_id = $author_id AND u.is_blocked = 0
+")->fetch_assoc()['c'];
+$following_count  = (int)$conn->query("
+    SELECT COUNT(DISTINCT af.following_id) as c
+    FROM author_follows af
+    JOIN users u ON u.id = af.following_id
+    WHERE af.follower_id = $author_id AND u.is_blocked = 0
+")->fetch_assoc()['c'];
 $posts_count      = (int)$conn->query("SELECT COUNT(*) as c FROM posts WHERE author_id=$author_id AND status='published'")->fetch_assoc()['c'];
 $total_views      = (int)($conn->query("SELECT COALESCE(SUM(views),0) as v FROM posts WHERE author_id=$author_id AND status='published'")->fetch_assoc()['v'] ?? 0);
 
@@ -89,7 +121,11 @@ $conn->query("CREATE TABLE IF NOT EXISTS membership_subscriptions (
 $membership_plan = $conn->query("SELECT * FROM membership_plans WHERE author_id=$author_id AND is_active=1")->fetch_assoc();
 $viewer_membership = null;
 if (isLoggedIn() && !$is_own_profile) {
-    $viewer_membership = $conn->query("SELECT * FROM membership_subscriptions WHERE author_id=$author_id AND subscriber_id=$uid")->fetch_assoc();
+    // Prioritise active > pending > other, then most recent
+    $viewer_membership = $conn->query("SELECT * FROM membership_subscriptions
+        WHERE author_id=$author_id AND subscriber_id=$uid
+        ORDER BY FIELD(status,'active','pending','expired','cancelled'), created_at DESC
+        LIMIT 1")->fetch_assoc();
 }
 $is_active_member = $viewer_membership && $viewer_membership['status'] === 'active';
 
@@ -285,11 +321,17 @@ require_once 'includes/header.php';
               <span id="followIcon"><?= $is_following ? '✓' : '+' ?></span>
               <span id="followLabel"><?= $is_following ? 'Following' : 'Follow' ?></span>
             </button>
-            <?php if ($is_active_member): ?>
-              <span style="display:inline-flex;align-items:center;gap:6px;background:linear-gradient(135deg,#f59e0b,#d97706);
-                           color:#fff;padding:8px 16px;border-radius:100px;font-size:0.85rem;font-weight:700">
-                <span style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;min-width:14px;border-radius:50%;background:linear-gradient(135deg,#f6c90e,#d97706);box-shadow:0 1px 4px rgba(217,119,6,.5);vertical-align:middle;position:relative;top:-1px;flex-shrink:0;" title="Member"><i class="fa-solid fa-star" style="font-size:0.38rem;color:#fff;line-height:1;"></i></span> Member
-              </span>
+             <?php if ($is_active_member): ?>
+                <a href="<?= SITE_URL ?>/member-exclusive.php?author=<?= $author_id ?>"
+                  title="View exclusive members-only posts"
+                  style="display:inline-flex;align-items:center;gap:6px;background:linear-gradient(135deg,#f59e0b,#d97706);
+                          color:#fff;padding:8px 16px;border-radius:100px;font-size:0.85rem;font-weight:700;
+                          text-decoration:none;transition:all .18s;box-shadow:0 3px 10px rgba(217,119,6,.3)"
+                  onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 6px 18px rgba(217,119,6,.45)'"
+                  onmouseout="this.style.transform='none';this.style.boxShadow='0 3px 10px rgba(217,119,6,.3)'">
+                  <span style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;min-width:14px;border-radius:50%;background:linear-gradient(135deg,#f6c90e,#d97706);box-shadow:0 1px 4px rgba(217,119,6,.5);vertical-align:middle;position:relative;top:-1px;flex-shrink:0;" title="Member"><i class="fa-solid fa-star" style="font-size:0.38rem;color:#fff;line-height:1;"></i></span>
+                  Member <i class="fa-solid fa-arrow-right" style="font-size:0.65rem;opacity:.7;margin-left:2px"></i>
+                </a>
               <button type="button" onclick="document.getElementById('cancelMemModalAuthor').style.display='flex'"
                 style="display:inline-flex;align-items:center;gap:6px;background:transparent;color:#9ca3af;border:1.5px solid #e5e7eb;border-radius:100px;padding:8px 16px;font-size:0.8rem;font-weight:600;cursor:pointer;transition:all .2s;font-family:inherit;letter-spacing:.01em"
                 onmouseover="this.style.background='#fef2f2';this.style.borderColor='#fca5a5';this.style.color='#ef4444'"

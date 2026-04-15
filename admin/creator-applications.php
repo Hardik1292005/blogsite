@@ -150,7 +150,7 @@ $msg = $_GET['msg'] ?? '';
     <!-- Why Create -->
     <div style="margin-bottom:16px">
       <div style="font-size:0.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint);margin-bottom:8px">Why They Want to Create</div>
-      <div style="background:var(--cream);border-radius:10px;padding:16px;font-size:0.9rem;line-height:1.7;color:var(--ink)">
+      <div style="background:var(--cream);border-radius:10px;padding:16px;font-size:0.9rem;line-height:1.7;color:var(--ink);word-break:break-word;overflow-wrap:anywhere;white-space:pre-wrap;">
         <?= nl2br(htmlspecialchars($app['why_create'])) ?>
       </div>
     </div>
@@ -159,7 +159,7 @@ $msg = $_GET['msg'] ?? '';
     <?php if($app['writing_sample']): ?>
     <div style="margin-bottom:16px">
       <div style="font-size:0.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-faint);margin-bottom:8px">Writing Sample</div>
-      <div style="border-left:3px solid var(--pistachio);padding:12px 16px;background:var(--pistachio-pale);border-radius:0 10px 10px 0;font-size:0.88rem;line-height:1.7;color:var(--ink)">
+      <div style="border-left:3px solid var(--pistachio);padding:12px 16px;background:var(--pistachio-pale);border-radius:0 10px 10px 0;font-size:0.88rem;line-height:1.7;color:var(--ink);word-break:break-word;overflow-wrap:anywhere;white-space:pre-wrap;">
         <?= nl2br(htmlspecialchars($app['writing_sample'])) ?>
       </div>
     </div>

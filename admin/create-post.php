@@ -57,7 +57,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $meta_d       = sanitize($conn, $_POST['meta_description'] ?? '');
         $tags_raw     = $_POST['tags'] ?? '';
         $slug         = sanitize($conn, $_POST['slug'] ?? '') ?: generateSlug($title);
-        $scheduled_at = $status === 'scheduled' ? sanitize($conn, $_POST['scheduled_at'] ?? '') : null;
+        if ($status === 'scheduled' && !empty($_POST['scheduled_at'])) {
+    // Saving a new or updated schedule
+    $sched_raw = str_replace('T', ' ', trim($_POST['scheduled_at']));
+    if (strlen($sched_raw) === 16) $sched_raw .= ':00';
+    $scheduled_at = $conn->real_escape_string($sched_raw);
+} elseif ($status === 'published' && $edit_id) {
+    // Publishing an existing post — preserve scheduled_at if it had one
+    // so the "Published on [scheduled date]" label still shows in the posts list
+    $old_sched = $conn->query("SELECT scheduled_at FROM posts WHERE id=$edit_id")->fetch_assoc();
+    $scheduled_at = !empty($old_sched['scheduled_at'])
+        ? $conn->real_escape_string($old_sched['scheduled_at'])
+        : null;
+} else {
+    $scheduled_at = null;
+}
 
         // Unique slug
         $slug_check = $conn->query("SELECT id FROM posts WHERE slug='$slug'" . ($edit_id ? " AND id!=$edit_id" : ""))->num_rows;
@@ -110,15 +124,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 // Tags
                 if ($tags_raw) {
-                    foreach (array_map('trim', explode(',', $tags_raw)) as $tn) {
-                        if (!$tn) continue;
-                        $ts = generateSlug($tn);
-                        $te = sanitize($conn, $tn);
-                        $conn->query("INSERT IGNORE INTO tags (name, slug) VALUES ('$te', '$ts')");
-                        $tag_id = $conn->query("SELECT id FROM tags WHERE slug='$ts'")->fetch_assoc()['id'] ?? 0;
-                        if ($tag_id) $conn->query("INSERT IGNORE INTO post_tags (post_id, tag_id) VALUES ($edit_id, $tag_id)");
-                    }
-                }
+    $tags_array = array_map('trim', explode(',', $tags_raw));
+    $tags_array = array_filter($tags_array);
+
+    // Limit to 5 tags
+    $tags_array = array_slice($tags_array, 0, 5);
+
+    foreach ($tags_array as $tn) {
+        // Limit each tag to 30 characters
+        $tn = substr($tn, 0, 30);
+
+        if (!$tn) continue;
+
+        $ts = generateSlug($tn);
+        $te = sanitize($conn, $tn);
+
+        $conn->query("INSERT IGNORE INTO tags (name, slug) VALUES ('$te', '$ts')");
+        $tag_id = $conn->query("SELECT id FROM tags WHERE slug='$ts'")->fetch_assoc()['id'] ?? 0;
+
+        if ($tag_id) {
+            $conn->query("INSERT IGNORE INTO post_tags (post_id, tag_id) VALUES ($edit_id, $tag_id)");
+        }
+    }
+}
 
                 // ── Auto-send newsletter if post is published and setting enabled ──
                 if ($status === 'published' && !$edit_id_was_existing && getSetting($conn,'newsletter_auto_send') === '1') {
@@ -194,17 +222,25 @@ if ($edit_id && !$post) {
         <div class="admin-card-body">
           <div class="form-group">
             <label class="form-label" style="font-size:0.78rem">Post Title *</label>
-            <input type="text" name="title" id="postTitle" class="form-input" style="font-size:1.2rem;font-family:var(--font-display)"
-              placeholder="Enter a compelling title..." required
-              value="<?= htmlspecialchars($post['title'] ?? '') ?>" />
+           <input type="text" name="title" id="postTitle" class="form-input" style="font-size:1.2rem;font-family:var(--font-display)"
+  placeholder="Enter a compelling title..." required maxlength="100"
+  value="<?= htmlspecialchars($post['title'] ?? '') ?>" />
+<div style="display:flex;justify-content:space-between;margin-top:5px">
+  <span style="font-size:0.75rem;color:var(--ink-muted)">Max 100 characters</span>
+  <span id="titleCounter" style="font-size:0.75rem;color:var(--ink-muted)"><span id="titleCharCount"><?= mb_strlen($post['title']??'') ?></span>/100</span>
+</div>
           </div>
           <div class="form-group">
             <label class="form-label" style="font-size:0.78rem">URL Slug</label>
             <div style="display:flex;gap:8px">
               <span style="padding:11px 14px;background:var(--cream);border:1.5px solid var(--border-dark);border-right:none;border-radius:8px 0 0 8px;font-size:0.82rem;color:var(--ink-muted);white-space:nowrap">/post.php?slug=</span>
               <input type="text" name="slug" id="postSlug" class="form-input" style="border-radius:0 8px 8px 0"
-                placeholder="auto-generated-from-title"
-                value="<?= htmlspecialchars($post['slug'] ?? '') ?>" />
+  placeholder="auto-generated-from-title" maxlength="100"
+  value="<?= htmlspecialchars($post['slug'] ?? '') ?>" />
+<div style="display:flex;justify-content:flex-end;margin-top:5px;align-items:stretch;gap:8px;
+align-items:center;box-shadow:none !important;padding:0 14px;border-left:1.5px solid var(--border-dark);white-space:nowrap">
+  <span id="slugCounter" style="font-size:0.75rem;color:var(--ink-muted)"><span id="slugCharCount"><?= mb_strlen($post['slug']??'') ?></span>/100</span>
+</div>
             </div>
           </div>
         </div>
@@ -229,7 +265,11 @@ if ($edit_id && !$post) {
       <div class="admin-card" style="margin-bottom:24px">
         <div class="admin-card-header"><div class="admin-card-title">Excerpt</div></div>
         <div class="admin-card-body">
-          <textarea name="excerpt" class="form-textarea" rows="3" placeholder="Short description shown in post listings..."><?= htmlspecialchars($post['excerpt'] ?? '') ?></textarea>
+          <textarea name="excerpt" id="excerptField" class="form-textarea" rows="3" maxlength="200" placeholder="Short description shown in post listings..."><?= htmlspecialchars($post['excerpt'] ?? '') ?></textarea>
+<div style="display:flex;justify-content:space-between;margin-top:5px">
+  <span style="font-size:0.75rem;color:var(--ink-muted)">Max 200 characters</span>
+  <span id="excerptCounter" style="font-size:0.75rem;color:var(--ink-muted)"><span id="excerptCharCount"><?= mb_strlen($post['excerpt']??'') ?></span>/200</span>
+</div>
         </div>
       </div>
 
@@ -239,12 +279,20 @@ if ($edit_id && !$post) {
         <div class="admin-card-body">
           <div class="form-group">
             <label class="form-label">Meta Title</label>
-            <input type="text" name="meta_title" class="form-input" placeholder="SEO title (defaults to post title)"
-              value="<?= htmlspecialchars($post['meta_title'] ?? '') ?>" />
+            <input type="text" name="meta_title" id="metaTitleField" class="form-input" placeholder="SEO title (defaults to post title)"
+  maxlength="100" value="<?= htmlspecialchars($post['meta_title'] ?? '') ?>" />
+<div style="display:flex;justify-content:space-between;margin-top:5px">
+  <span style="font-size:0.75rem;color:var(--ink-muted)">Max 100 characters</span>
+  <span id="metaTitleCounter" style="font-size:0.75rem;color:var(--ink-muted)"><span id="metaTitleCount"><?= mb_strlen($post['meta_title']??'') ?></span>/100</span>
+</div>
           </div>
           <div class="form-group" style="margin-bottom:0">
             <label class="form-label">Meta Description</label>
-            <textarea name="meta_description" class="form-textarea" rows="2" placeholder="Brief description for search results..."><?= htmlspecialchars($post['meta_description'] ?? '') ?></textarea>
+            <textarea name="meta_description" id="metaDescField" class="form-textarea" rows="2" maxlength="200" placeholder="Brief description for search results..."><?= htmlspecialchars($post['meta_description'] ?? '') ?></textarea>
+<div style="display:flex;justify-content:space-between;margin-top:5px">
+  <span style="font-size:0.75rem;color:var(--ink-muted)">Max 200 characters</span>
+  <span id="metaDescCounter" style="font-size:0.75rem;color:var(--ink-muted)"><span id="metaDescCount"><?= mb_strlen($post['meta_description']??'') ?></span>/200</span>
+</div>
           </div>
         </div>
       </div>
@@ -310,8 +358,17 @@ if ($edit_id && !$post) {
       <div class="admin-card" style="margin-bottom:20px">
         <div class="admin-card-header"><div class="admin-card-title">Tags</div></div>
         <div class="admin-card-body">
-          <input type="text" name="tags" class="form-input" placeholder="PHP, Tutorial, Tips (comma separated)"
+          <input type="text" name="tags" id="tagsInput" class="form-input"
+            placeholder="Max 5 tags, each up to 30 characters (comma separated)"
+            maxlength="160"
             value="<?= htmlspecialchars($post_tags_str) ?>" />
+
+          <div style="display:flex;justify-content:space-between;margin-top:5px">
+            <span style="font-size:0.75rem;color:var(--ink-muted)">
+              Max 5 tags • 30 chars each
+            </span>
+            <span id="tagsCounter" style="font-size:0.75rem;color:var(--ink-muted)">0/5</span>
+          </div>
           <div class="form-hint">Separate tags with commas. New tags will be created automatically.</div>
           <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:6px">
             <?php $all_tags = $conn->query("SELECT name FROM tags ORDER BY name LIMIT 20");
@@ -423,16 +480,12 @@ if ($edit_id && !$post) {
   var QUILL_CSS = 'https://cdnjs.cloudflare.com/ajax/libs/quill/1.3.7/quill.snow.min.css';
   var QUILL_JS  = 'https://cdnjs.cloudflare.com/ajax/libs/quill/1.3.7/quill.min.js';
 
-  /* ── helpers ─────────────────────────────────────────────── */
   function loadCSS(href) {
     return new Promise(function (resolve) {
-      /* avoid double-load */
       if (document.querySelector('link[href="' + href + '"]')) { resolve(); return; }
       var link = document.createElement('link');
-      link.rel  = 'stylesheet';
-      link.href = href;
-      link.onload  = resolve;
-      link.onerror = resolve; // still try to init even if CDN fails
+      link.rel = 'stylesheet'; link.href = href;
+      link.onload = resolve; link.onerror = resolve;
       document.head.appendChild(link);
     });
   }
@@ -441,135 +494,197 @@ if ($edit_id && !$post) {
     return new Promise(function (resolve, reject) {
       if (window.Quill) { resolve(); return; }
       var s = document.createElement('script');
-      s.src = src;
-      s.onload  = resolve;
-      s.onerror = reject;
+      s.src = src; s.onload = resolve; s.onerror = reject;
       document.head.appendChild(s);
     });
   }
 
-  /* ── main init ───────────────────────────────────────────── */
+  /* ── COLOURS for pickers ──────────────────────────────────────────── */
+  var TEXT_COLORS = [
+    '#000000','#434343','#666666','#999999','#b7b7b7','#cccccc','#d9d9d9','#ffffff',
+    '#ff0000','#ff4500','#ff9900','#ffff00','#00ff00','#00ffff','#4a86e8','#9900ff',
+    '#e6194b','#3cb44b','#ffe119','#4363d8','#f58231','#911eb4','#42d4f4','#f032e6',
+    '#2d5a2d','#1e3a1e','#4a8c4a','#d97706','#dc2626','#2563eb','#7c3aed','#0f766e'
+  ];
+  var BG_COLORS = [
+    'transparent',
+    '#fff9c4','#fde68a','#fca5a5','#bbf7d0','#bfdbfe','#ddd6fe','#fbcfe8','#fed7aa',
+    '#fef3c7','#d1fae5','#dbeafe','#ede9fe','#fce7f3','#ffedd5','#dcfce7','#cffafe',
+    '#1e3a1e','#2d5a2d','#1e40af','#5b21b6','#991b1b','#92400e','#065f46','#164e63'
+  ];
+
+  /* ── inject all custom styles once ───────────────────────────────── */
+  function injectStyles() {
+    if (document.getElementById('ql-custom-styles')) return;
+    var s = document.createElement('style');
+    s.id = 'ql-custom-styles';
+    s.textContent = `
+      /* ── Quill shell ── */
+      .ql-toolbar.ql-snow {
+        border:none!important; border-bottom:1.5px solid var(--border-dark)!important;
+        border-radius:8px 8px 0 0!important; background:var(--cream);
+        padding:10px 14px; overflow:visible!important; position:relative; z-index:1;
+      }
+      .ql-container.ql-snow { border:none!important; border-radius:0 0 8px 8px!important;
+        font-family:var(--font-body); font-size:1rem; }
+      .ql-editor { min-height:400px; padding:18px 20px; line-height:1.75; }
+      .ql-editor.ql-blank::before {
+        content:attr(data-placeholder); position:absolute;
+        left:20px; top:18px; color:var(--ink-muted);
+        font-style:normal; font-size:0.95rem; pointer-events:none;
+      }
+      /* hide default Quill color/bg pickers — we use our own */
+      .ql-color .ql-picker-options,
+      .ql-background .ql-picker-options { display:none!important; }
+
+      /* ── Custom colour popover ── */
+      .ql-color-popover {
+        display:none; position:fixed; z-index:999999;
+        background:#fff; border:1.5px solid #e5e7eb;
+        border-radius:12px; padding:10px;
+        box-shadow:0 8px 32px rgba(0,0,0,0.18);
+        width:220px;
+      }
+      .ql-color-popover.open { display:block; }
+      .ql-color-popover-title {
+        font-size:0.72rem; font-weight:700; color:#6b7280;
+        text-transform:uppercase; letter-spacing:.06em;
+        margin-bottom:8px; padding:0 2px;
+      }
+      .ql-color-grid {
+        display:grid; grid-template-columns:repeat(8,1fr); gap:4px;
+      }
+      .ql-color-swatch {
+        width:20px; height:20px; border-radius:4px;
+        cursor:pointer; border:1.5px solid rgba(0,0,0,0.08);
+        transition:transform .12s, box-shadow .12s;
+      }
+      .ql-color-swatch:hover { transform:scale(1.25); box-shadow:0 2px 8px rgba(0,0,0,0.2); }
+      .ql-color-swatch[data-color="transparent"] {
+        background:linear-gradient(135deg,#fff 45%,#e74c3c 45%,#e74c3c 55%,#fff 55%)!important;
+        border-color:#e5e7eb!important;
+      }
+
+      /* ── Floating format bar ── */
+      #ql-float-bar {
+        display:none; position:fixed; z-index:999998;
+        background:#1a1a2e; border-radius:10px;
+        padding:5px 7px; gap:2px; align-items:center;
+        box-shadow:0 6px 24px rgba(0,0,0,.4);
+        white-space:nowrap; border:1px solid rgba(255,255,255,.1);
+      }
+      #ql-float-bar.fb-show { display:flex; }
+      .fb-btn {
+        background:none; border:none; cursor:pointer; color:#e8e8e8;
+        font-size:.78rem; font-weight:700; padding:4px 7px; border-radius:6px;
+        line-height:1; transition:background .12s; font-family:inherit;
+        min-width:22px; text-align:center; position:relative;
+      }
+      .fb-btn:hover { background:rgba(255,255,255,.14); }
+      .fb-btn.fb-active { background:var(--pistachio-dark,#5a8c4a); color:#fff; }
+      .fb-btn[data-tip]:hover::after {
+        content:attr(data-tip); position:absolute;
+        bottom:calc(100% + 6px); left:50%; transform:translateX(-50%);
+        background:#000; color:#fff; font-size:.65rem; font-weight:600;
+        padding:3px 8px; border-radius:4px; white-space:nowrap;
+        pointer-events:none; opacity:.9;
+      }
+      .fb-sep { width:1px; height:16px; background:rgba(255,255,255,.2);
+        margin:0 3px; flex-shrink:0; }
+      .fb-color-dot {
+        width:14px; height:14px; border-radius:3px; display:inline-block;
+        vertical-align:middle; margin-left:3px;
+        border:1px solid rgba(255,255,255,.3);
+      }
+    `;
+    document.head.appendChild(s);
+  }
+
+  /* ── build colour popover ─────────────────────────────────────────── */
+  function buildColorPopover(id, title, colors, onPick) {
+    var el = document.createElement('div');
+    el.className = 'ql-color-popover';
+    el.id = id;
+    var titleEl = document.createElement('div');
+    titleEl.className = 'ql-color-popover-title';
+    titleEl.textContent = title;
+    el.appendChild(titleEl);
+    var grid = document.createElement('div');
+    grid.className = 'ql-color-grid';
+    colors.forEach(function (c) {
+      var sw = document.createElement('div');
+      sw.className = 'ql-color-swatch';
+      sw.style.background = c === 'transparent' ? '' : c;
+      sw.dataset.color = c;
+      sw.title = c;
+      sw.addEventListener('mousedown', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        onPick(c === 'transparent' ? false : c);
+        el.classList.remove('open');
+      });
+      grid.appendChild(sw);
+    });
+    el.appendChild(grid);
+    document.body.appendChild(el);
+    return el;
+  }
+
+  /* ── position a popover near a button (viewport-safe) ──────────────── */
+  function positionPopover(popover, anchorRect) {
+    popover.style.visibility = 'hidden';
+    popover.style.top = '0px';
+    popover.style.left = '0px';
+    popover.classList.add('open');
+    requestAnimationFrame(function () {
+      var pw = popover.offsetWidth || 220;
+      var ph = popover.offsetHeight || 160;
+      var left = anchorRect.left;
+      var top  = anchorRect.bottom + 6; // below anchor by default
+
+      // flip above if not enough room below
+      if (top + ph > window.innerHeight - 8) top = anchorRect.top - ph - 6;
+      // clamp horizontal
+      if (left + pw > window.innerWidth - 8) left = window.innerWidth - pw - 8;
+      if (left < 8) left = 8;
+
+      popover.style.left = left + 'px';
+      popover.style.top  = top  + 'px';
+      popover.style.visibility = 'visible';
+    });
+  }
+
+  /* ══════════════════════════════════════════════════════════════════
+     MAIN EDITOR INIT
+  ══════════════════════════════════════════════════════════════════ */
   function initEditor() {
+    injectStyles();
+
     var placeholder = document.getElementById('quillPlaceholder');
     var wrap        = document.getElementById('quillWrap');
-
-    /* Show editor, hide placeholder */
     if (placeholder) placeholder.style.display = 'none';
     if (wrap)        wrap.style.display = 'block';
 
+    /* ── init Quill ────────────────────────────────────────────────── */
     var quill = new Quill('#quillEditor', {
       theme: 'snow',
       placeholder: 'Start writing your post…',
       modules: {
-        toolbar: [
-          [{ header: [1, 2, 3, false] }],
-          ['bold', 'italic', 'underline', 'strike'],
-          [{ color: [] }, { background: [] }],
-          [{ list: 'ordered' }, { list: 'bullet' }],
-          ['blockquote', 'code-block'],
-          ['link', 'image'],
-          [{ align: [] }],
-          ['clean']
-        ]
-      }
-    });
-
-    /* ── Inject tooltip overrides AFTER Quill CSS — guaranteed last, always wins ── */
-    (function () {
-      var s = document.createElement('style');
-      s.id  = 'ql-tooltip-override';
-      s.textContent = [
-        /* Toolbar: clip its own corners, allow tooltips to escape upward */
-        '.ql-toolbar.ql-snow {',
-        '  border-radius:8px 8px 0 0!important;border:none!important;',
-        '  border-bottom:1.5px solid var(--border-dark)!important;',
-        '  background:var(--cream,#faf8f4);overflow:visible!important;position:relative;',
-        '}',
-        '.ql-container.ql-snow {',
-        '  border:none!important;border-radius:0 0 8px 8px!important;',
-        '}',
-        /* 1. Kill ::after on ALL toolbar elements completely */
-        '.ql-toolbar button::after,',
-        '.ql-toolbar .ql-picker-label::after {',
-        '  content:none!important;display:none!important;',
-        '}',
-        /* 2. Re-enable only when data-tooltip is set */
-        '.ql-toolbar button[data-tooltip]::after,',
-        '.ql-toolbar .ql-picker-label[data-tooltip]::after {',
-        '  content:attr(data-tooltip)!important;display:block!important;',
-        '  position:absolute!important;bottom:calc(100% + 6px)!important;',
-        '  left:50%!important;transform:translateX(-50%)!important;',
-        '  background:#2d3436!important;color:#fff!important;',
-        '  font-size:.68rem!important;white-space:nowrap!important;',
-        '  padding:3px 8px!important;border-radius:4px!important;',
-        '  pointer-events:none!important;opacity:0!important;',
-        '  transition:opacity .15s!important;z-index:99999!important;',
-        '}',
-        /* 3. Show on hover */
-        '.ql-toolbar button[data-tooltip]:hover::after,',
-        '.ql-toolbar .ql-picker-label[data-tooltip]:hover::after {',
-        '  opacity:1!important;',
-        '}',
-        /* 4. Remove Quill Snow black border on picker label */
-        '.ql-toolbar button,.ql-toolbar .ql-picker-label { position:relative!important; }',
-        '.ql-toolbar .ql-picker-label {',
-        '  border:1px solid transparent!important;border-radius:4px!important;outline:none!important;',
-        '}',
-        '.ql-toolbar .ql-picker-label:hover,',
-        '.ql-toolbar .ql-picker.ql-expanded .ql-picker-label {',
-        '  border-color:var(--pistachio,#87AE73)!important;',
-        '}'
-      ].join('\n');
-      document.head.appendChild(s);
-    })();
-
-    /* Tooltip labels — assign data-tooltip to every toolbar control */
-    var tooltips = {
-      'ql-bold'        : 'Bold',
-      'ql-italic'      : 'Italic',
-      'ql-underline'   : 'Underline',
-      'ql-strike'      : 'Strikethrough',
-      'ql-color'       : 'Text Color',
-      'ql-background'  : 'Highlight',
-      'ql-list'        : { 'ordered': 'Numbered List', 'bullet': 'Bullet List' },
-      'ql-blockquote'  : 'Blockquote',
-      'ql-code-block'  : 'Code Block',
-      'ql-link'        : 'Insert Link',
-      'ql-image'       : 'Insert Image',
-      'ql-align'       : { '': 'Align Left', 'center': 'Align Center', 'right': 'Align Right', 'justify': 'Justify' },
-      'ql-header'      : 'Heading',
-      'ql-clean'       : 'Clear Formatting'
-    };
-
-    /* Assign to buttons */
-    document.querySelectorAll('.ql-toolbar button').forEach(function (el) {
-      for (var i = 0; i < el.classList.length; i++) {
-        var cls = el.classList[i];
-        if (tooltips[cls] !== undefined) {
-          var val = el.value || el.dataset.value || '';
-          var tip = typeof tooltips[cls] === 'object'
-            ? (tooltips[cls][val] !== undefined ? tooltips[cls][val] : Object.values(tooltips[cls])[0])
-            : tooltips[cls];
-          el.setAttribute('data-tooltip', tip);
-          break;
+        toolbar: {
+          container: [
+            [{ header: [1, 2, 3, false] }],
+            ['bold', 'italic', 'underline', 'strike'],
+            [{ color: [] }, { background: [] }],
+            [{ list: 'ordered' }, { list: 'bullet' }],
+            ['blockquote', 'code-block'],
+            ['link', 'image'],
+            [{ align: [] }],
+            ['clean']
+          ]
         }
       }
     });
 
-    /* Assign to picker labels (the visible dropdown trigger) */
-    document.querySelectorAll('.ql-toolbar .ql-picker').forEach(function (picker) {
-      for (var i = 0; i < picker.classList.length; i++) {
-        var cls = picker.classList[i];
-        if (tooltips[cls] !== undefined) {
-          var label = picker.querySelector('.ql-picker-label');
-          var tip   = typeof tooltips[cls] === 'object' ? 'Heading' : tooltips[cls];
-          if (label) label.setAttribute('data-tooltip', tip);
-          break;
-        }
-      }
-    });
-
-    /* Sync editor content to hidden input on submit */
+    /* ── sync to hidden input on submit ───────────────────────────── */
     var form   = document.getElementById('postForm');
     var hidden = document.getElementById('hiddenContent');
     if (form && hidden) {
@@ -578,189 +693,390 @@ if ($edit_id && !$post) {
       });
     }
 
-    /* ── Floating inline toolbar (MS Word style) ─────────────────────────
-       Shows near the selected text with the most common formatting actions.
-    ──────────────────────────────────────────────────────────────────────*/
+    /* ── save selection before toolbar focus causes blur ──────────── */
+    var savedRange = null;
+    quill.on('selection-change', function (range) {
+      if (range) savedRange = range;
+    });
+    quill.root.addEventListener('blur', function () {
+      var r = quill.getSelection();
+      if (r) savedRange = r;
+    });
+
+    function restoreAndGetRange() {
+      if (savedRange) quill.setSelection(savedRange.index, savedRange.length, 'silent');
+      return quill.getSelection() || savedRange;
+    }
+
+    /* ── colour popovers ───────────────────────────────────────────── */
+    var textColorDot = null;
+    var bgColorDot   = null;
+    var currentTextColor = '#000000';
+    var currentBgColor   = 'transparent';
+
+    var textPopover = buildColorPopover('ql-text-color-pop', 'Text colour', TEXT_COLORS,
+      function (color) {
+        var range = restoreAndGetRange();
+        if (!range || range.length === 0) return;
+        quill.formatText(range.index, range.length, 'color', color || false, 'user');
+        currentTextColor = color || '#000000';
+        if (textColorDot) textColorDot.style.background = currentTextColor;
+      }
+    );
+
+    var bgPopover = buildColorPopover('ql-bg-color-pop', 'Highlight colour', BG_COLORS,
+      function (color) {
+        var range = restoreAndGetRange();
+        if (!range || range.length === 0) return;
+        quill.formatText(range.index, range.length, 'background', color || false, 'user');
+        currentBgColor = color || 'transparent';
+        if (bgColorDot) bgColorDot.style.background = currentBgColor === 'transparent'
+          ? 'linear-gradient(135deg,#fff 45%,#e74c3c 45%,#e74c3c 55%,#fff 55%)' : currentBgColor;
+      }
+    );
+
+    /* Wire toolbar colour buttons to our popovers */
+    function wireColorBtn(cls, popover) {
+      var btn = document.querySelector('.ql-toolbar .' + cls + ' .ql-picker-label');
+      if (!btn) return null;
+      /* add coloured dot indicator */
+      var dot = document.createElement('span');
+      dot.className = 'fb-color-dot';
+      dot.style.background = cls === 'ql-color' ? '#000000' : 'transparent';
+      btn.appendChild(dot);
+
+      btn.addEventListener('mousedown', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        /* close the other popover */
+        var other = (popover === textPopover) ? bgPopover : textPopover;
+        other.classList.remove('open');
+
+        if (popover.classList.contains('open')) {
+          popover.classList.remove('open');
+          return;
+        }
+        positionPopover(popover, btn.getBoundingClientRect());
+      });
+      return dot;
+    }
+
+    /* Defer wiring until toolbar DOM is painted */
+    requestAnimationFrame(function () {
+      textColorDot = wireColorBtn('ql-color', textPopover);
+      bgColorDot   = wireColorBtn('ql-background', bgPopover);
+    });
+
+    /* Close popovers on outside click */
+    document.addEventListener('mousedown', function (e) {
+      if (!textPopover.contains(e.target) &&
+          !e.target.closest('.ql-color')) {
+        textPopover.classList.remove('open');
+      }
+      if (!bgPopover.contains(e.target) &&
+          !e.target.closest('.ql-background')) {
+        bgPopover.classList.remove('open');
+      }
+    });
+
+    /* ── Wire header select to apply only to current block ─────────── */
+    requestAnimationFrame(function () {
+      var headerPicker = document.querySelector('.ql-toolbar .ql-header');
+      if (!headerPicker) return;
+      var items = headerPicker.querySelectorAll('.ql-picker-item');
+      items.forEach(function (item) {
+        item.addEventListener('mousedown', function (e) {
+          e.preventDefault(); e.stopPropagation();
+          var val = item.dataset.value || false;
+          var level = val ? parseInt(val) : false;
+          var range = restoreAndGetRange();
+          if (range) {
+            quill.setSelection(range.index, range.length, 'silent');
+            quill.format('header', level, 'user');
+          }
+        });
+      });
+    });
+
+    /* ══════════════════════════════════════════════════════════════
+       FLOATING FORMAT BAR — fixed positioning, viewport-safe
+    ══════════════════════════════════════════════════════════════ */
     var floatBar = document.createElement('div');
-    floatBar.id  = 'ql-float-bar';
+    floatBar.id = 'ql-float-bar';
+
+    function mkBtn(action, label, tip) {
+      return '<button type="button" class="fb-btn" data-action="' + action +
+             '" data-tip="' + tip + '">' + label + '</button>';
+    }
+    function mkSep() { return '<span class="fb-sep"></span>'; }
+
     floatBar.innerHTML = [
-      btn('bold',       'B',  '<strong style="color:#fff">B</strong>', 'Bold'),
-      btn('italic',     'I',  '<em style="color:#fff">I</em>',         'Italic'),
-      btn('underline',  'U',  '<u style="color:#fff">U</u>',           'Underline'),
-      btn('strike',     'S',  '<s style="color:#fff">S</s>',           'Strikethrough'),
-      '<span class="ql-fb-sep"></span>',
-      btn('header-1',   'H1', '<span style="color:#fff">H1</span>',    'Heading 1'),
-      btn('header-2',   'H2', '<span style="color:#fff">H2</span>',    'Heading 2'),
-      '<span class="ql-fb-sep"></span>',
-      btn('list-bullet', 'UL', '<span style="color:#fff">&#8226;&#8226;</span>', 'Bullet List'),
-      btn('list-ordered','OL', '<span style="color:#fff">1.</span>',             'Numbered List'),
-      '<span class="ql-fb-sep"></span>',
-      btn('blockquote',  'BQ', '<span style="color:#fff">&#8220;&#8221;</span>', 'Blockquote'),
-      btn('code-block',  'CB', '<span style="color:#fff">&lt;/&gt;</span>',      'Code Block'),
-      btn('link',        'LK', '<span style="color:#fff">&#128279;</span>',      'Insert Link'),
-      '<span class="ql-fb-sep"></span>',
-      btn('clean',       'CL', '<span style="color:#fff">&#10006;</span>',       'Clear Format')
+      mkBtn('bold',         '<strong>B</strong>',    'Bold'),
+      mkBtn('italic',       '<em>I</em>',            'Italic'),
+      mkBtn('underline',    '<u>U</u>',              'Underline'),
+      mkBtn('strike',       '<s>S</s>',              'Strikethrough'),
+      mkSep(),
+      mkBtn('h1',           'H1',                    'Heading 1'),
+      mkBtn('h2',           'H2',                    'Heading 2'),
+      mkBtn('h3',           'H3',                    'Heading 3'),
+      mkSep(),
+      mkBtn('list-bullet',  '&#8226;&#8226;',        'Bullet List'),
+      mkBtn('list-ordered', '1.',                    'Numbered List'),
+      mkSep(),
+      mkBtn('blockquote',   '&#8220;&#8221;',        'Blockquote'),
+      mkBtn('code-block',   '&lt;/&gt;',             'Code Block'),
+      mkBtn('link',         '&#128279;',             'Insert Link'),
+      mkSep(),
+      mkBtn('color-text',   'A<span class="fb-color-dot" id="fb-text-dot" style="background:#000"></span>', 'Text Colour'),
+      mkBtn('color-bg',     '&#9632;<span class="fb-color-dot" id="fb-bg-dot" style="background:linear-gradient(135deg,#fff 45%,#e74c3c 45%,#e74c3c 55%,#fff 55%)"></span>', 'Highlight'),
+      mkSep(),
+      mkBtn('clean',        '&#10006;',              'Clear Formatting')
     ].join('');
     document.body.appendChild(floatBar);
 
-    function btn(action, key, html, tip) {
-      return '<button type="button" class="ql-fb-btn" data-action="' + action +
-             '" title="' + tip + '">' + html + '</button>';
-    }
-
-    /* Inject float bar styles */
-    var fs = document.createElement('style');
-    fs.textContent = [
-      '#ql-float-bar {',
-      '  display:none;position:fixed;z-index:999999;',
-      '  background:#1e1e1e;border-radius:8px;',
-      '  padding:5px 6px;gap:2px;align-items:center;',
-      '  box-shadow:0 4px 20px rgba(0,0,0,.35);',
-      '  white-space:nowrap;',
-      '}',
-      '#ql-float-bar.ql-fb-show { display:flex; }',
-      '.ql-fb-btn {',
-      '  background:none;border:none;cursor:pointer;',
-      '  color:#fff;font-size:.8rem;font-weight:600;',
-      '  padding:4px 7px;border-radius:5px;',
-      '  line-height:1;transition:background .15s,color .15s;',
-      '  font-family:inherit;min-width:24px;text-align:center;',
-      '}',
-      '.ql-fb-btn:hover { background:rgba(255,255,255,.15);color:#fff; }',
-      '.ql-fb-btn.ql-fb-active { background:var(--pistachio,#87AE73);color:#fff; }',
-      '.ql-fb-sep { width:1px;height:18px;background:rgba(255,255,255,.2);margin:0 3px;display:inline-block; }'
-    ].join('\n');
-    document.head.appendChild(fs);
-
-    /* Position & show/hide */
-    function positionFloatBar() {
-      var sel = window.getSelection();
-      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-        floatBar.classList.remove('ql-fb-show');
-        return;
+    /* mini colour popovers wired to float bar buttons */
+    var fbTextPop = buildColorPopover('fb-text-color-pop', 'Text colour', TEXT_COLORS,
+      function (color) {
+        var range = restoreAndGetRange();
+        if (!range || range.length === 0) return;
+        quill.formatText(range.index, range.length, 'color', color || false, 'user');
+        currentTextColor = color || '#000000';
+        var dot = document.getElementById('fb-text-dot');
+        if (dot) dot.style.background = currentTextColor;
+        if (textColorDot) textColorDot.style.background = currentTextColor;
       }
-      /* Only show inside quill editor */
-      var editorEl = document.getElementById('quillEditor');
-      if (!editorEl) return;
-      var node = sel.anchorNode;
-      var inside = false;
-      while (node) { if (node === editorEl) { inside = true; break; } node = node.parentNode; }
-      if (!inside) { floatBar.classList.remove('ql-fb-show'); return; }
+    );
+    var fbBgPop = buildColorPopover('fb-bg-color-pop', 'Highlight colour', BG_COLORS,
+      function (color) {
+        var range = restoreAndGetRange();
+        if (!range || range.length === 0) return;
+        quill.formatText(range.index, range.length, 'background', color || false, 'user');
+        currentBgColor = color || 'transparent';
+        var dot = document.getElementById('fb-bg-dot');
+        var bg = currentBgColor === 'transparent'
+          ? 'linear-gradient(135deg,#fff 45%,#e74c3c 45%,#e74c3c 55%,#fff 55%)'
+          : currentBgColor;
+        if (dot) dot.style.background = bg;
+        if (bgColorDot) bgColorDot.style.background = bg;
+      }
+    );
 
-      var range = sel.getRangeAt(0).getBoundingClientRect();
-      if (range.width === 0) { floatBar.classList.remove('ql-fb-show'); return; }
-
-      floatBar.classList.add('ql-fb-show');
-      updateActiveStates();
-
-      /* Position above selection, centred, clamped to viewport */
-      var bw = floatBar.offsetWidth  || 320;
-      var bh = floatBar.offsetHeight || 42;
-      var left = range.left + (range.width / 2) - (bw / 2);
-      var top  = range.top  - bh - 10 + window.scrollY;
-
-      /* Clamp horizontally */
-      left = Math.max(8, Math.min(left, window.innerWidth - bw - 8));
-      /* If not enough room above, show below */
-      if (range.top - bh - 10 < 8) top = range.bottom + 10 + window.scrollY;
-
-      floatBar.style.left = left + 'px';
-      floatBar.style.top  = top  + 'px';
-    }
-
-    function updateActiveStates() {
-      var fmt = quill.getFormat();
-      floatBar.querySelectorAll('.ql-fb-btn').forEach(function (b) {
-        var a = b.dataset.action;
-        var active = false;
-        if (a === 'bold'         && fmt.bold)               active = true;
-        if (a === 'italic'       && fmt.italic)             active = true;
-        if (a === 'underline'    && fmt.underline)          active = true;
-        if (a === 'strike'       && fmt.strike)             active = true;
-        if (a === 'header-1'     && fmt.header === 1)       active = true;
-        if (a === 'header-2'     && fmt.header === 2)       active = true;
-        if (a === 'list-bullet'  && fmt.list === 'bullet')  active = true;
-        if (a === 'list-ordered' && fmt.list === 'ordered') active = true;
-        if (a === 'blockquote'   && fmt.blockquote)         active = true;
-        if (a === 'code-block'   && fmt['code-block'])      active = true;
-        b.classList.toggle('ql-fb-active', active);
+    /* ── update active states ──────────────────────────────────────── */
+    function updateActive() {
+      var fmt = quill.getFormat(savedRange || quill.getSelection() || { index: 0, length: 0 });
+      var map = {
+        'bold': fmt.bold, 'italic': fmt.italic,
+        'underline': fmt.underline, 'strike': fmt.strike,
+        'h1': fmt.header === 1, 'h2': fmt.header === 2, 'h3': fmt.header === 3,
+        'list-bullet': fmt.list === 'bullet', 'list-ordered': fmt.list === 'ordered',
+        'blockquote': fmt.blockquote, 'code-block': fmt['code-block']
+      };
+      floatBar.querySelectorAll('.fb-btn').forEach(function (b) {
+        b.classList.toggle('fb-active', !!map[b.dataset.action]);
       });
     }
 
-    /* Save last known selection so clean always has it even after focus loss */
-    var lastSel = null;
-    quill.on('selection-change', function (range) {
-      if (range && range.length > 0) lastSel = range;
-    });
+    /* ── FIXED positioning — use viewport coords ONLY ──────────────── */
+    function showBar(rect) {
+      floatBar.style.visibility = 'hidden';
+      floatBar.classList.add('fb-show');
 
-    /* Button actions */
+      requestAnimationFrame(function () {
+        var bw = floatBar.offsetWidth  || 380;
+        var bh = floatBar.offsetHeight || 44;
+
+        /* centre horizontally above selection */
+        var left = rect.left + rect.width / 2 - bw / 2;
+        /* default: above selection */
+        var top  = rect.top - bh - 10;
+
+        /* clamp left edge */
+        if (left < 8) left = 8;
+        if (left + bw > window.innerWidth - 8) left = window.innerWidth - bw - 8;
+
+        /* flip below if too close to top of viewport */
+        if (top < 8) top = rect.bottom + 10;
+
+        /* if still off bottom, just sit at 8px from top */
+        if (top + bh > window.innerHeight - 8) top = 8;
+
+        floatBar.style.left = left + 'px';
+        floatBar.style.top  = top  + 'px';
+        floatBar.style.visibility = 'visible';
+
+        updateActive();
+      });
+    }
+
+    function hideBar() {
+      floatBar.classList.remove('fb-show');
+    }
+
+    /* ── detect selection and show/hide ───────────────────────────── */
+    var _showTimer = null;
+    function tryShow() {
+      clearTimeout(_showTimer);
+      _showTimer = setTimeout(function () {
+        var nSel = window.getSelection();
+        if (!nSel || nSel.isCollapsed || nSel.rangeCount === 0) { hideBar(); return; }
+
+        /* verify selection is inside Quill editor */
+        var edEl = quill.root;
+        var node = nSel.anchorNode;
+        var inside = false;
+        while (node) { if (node === edEl) { inside = true; break; } node = node.parentNode; }
+        if (!inside) { hideBar(); return; }
+
+        var r = quill.getSelection();
+        if (!r || r.length === 0) { hideBar(); return; }
+
+        savedRange = r;
+        var nativeRange = nSel.getRangeAt(0).getBoundingClientRect();
+        if (nativeRange.width === 0 && nativeRange.height === 0) { hideBar(); return; }
+
+        showBar(nativeRange);
+      }, 25);
+    }
+
+    /* ── float bar button actions ──────────────────────────────────── */
     floatBar.addEventListener('mousedown', function (e) {
-      e.preventDefault();
-      e.stopPropagation(); /* prevent document mousedown from hiding bar first */
-      var btn = e.target.closest('.ql-fb-btn');
+      e.preventDefault(); e.stopPropagation();
+
+      /* close colour pops on any action */
+      fbTextPop.classList.remove('open');
+      fbBgPop.classList.remove('open');
+
+      var btn = e.target.closest('.fb-btn');
       if (!btn) return;
-      var a   = btn.dataset.action;
-      var sel = quill.getSelection() || lastSel; /* fallback to saved selection */
-      if (!sel) return;
-      var fmt = quill.getFormat(sel.index, sel.length);
-      if (a === 'bold')          quill.format('bold',        !fmt.bold);
-      if (a === 'italic')        quill.format('italic',      !fmt.italic);
-      if (a === 'underline')     quill.format('underline',   !fmt.underline);
-      if (a === 'strike')        quill.format('strike',      !fmt.strike);
-      if (a === 'header-1')      quill.format('header',      fmt.header === 1 ? false : 1);
-      if (a === 'header-2')      quill.format('header',      fmt.header === 2 ? false : 2);
-      if (a === 'list-bullet')   quill.format('list',        fmt.list === 'bullet'  ? false : 'bullet');
-      if (a === 'list-ordered')  quill.format('list',        fmt.list === 'ordered' ? false : 'ordered');
-      if (a === 'blockquote')    quill.format('blockquote',  !fmt.blockquote);
-      if (a === 'code-block')    quill.format('code-block',  !fmt['code-block']);
-      if (a === 'clean') {
-        quill.setSelection(sel.index, sel.length); /* restore selection first */
-        quill.removeFormat(sel.index, sel.length);
-        floatBar.classList.remove('ql-fb-show');
-        lastSel = null;
-        return;
-      }
-      if (a === 'link') {
+      var action = btn.dataset.action;
+      var range = restoreAndGetRange();
+      if (!range) return;
+
+      /* inline formats — apply only to selection */
+      if (action === 'bold') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.formatText(range.index, range.length, 'bold', !fmt.bold, 'user');
+      } else if (action === 'italic') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.formatText(range.index, range.length, 'italic', !fmt.italic, 'user');
+      } else if (action === 'underline') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.formatText(range.index, range.length, 'underline', !fmt.underline, 'user');
+      } else if (action === 'strike') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.formatText(range.index, range.length, 'strike', !fmt.strike, 'user');
+
+      /* block formats — applied via quill.format (affects current block) */
+      } else if (action === 'h1') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.setSelection(range.index, range.length, 'silent');
+        quill.format('header', fmt.header === 1 ? false : 1, 'user');
+      } else if (action === 'h2') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.setSelection(range.index, range.length, 'silent');
+        quill.format('header', fmt.header === 2 ? false : 2, 'user');
+      } else if (action === 'h3') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.setSelection(range.index, range.length, 'silent');
+        quill.format('header', fmt.header === 3 ? false : 3, 'user');
+      } else if (action === 'list-bullet') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.setSelection(range.index, range.length, 'silent');
+        quill.format('list', fmt.list === 'bullet' ? false : 'bullet', 'user');
+      } else if (action === 'list-ordered') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.setSelection(range.index, range.length, 'silent');
+        quill.format('list', fmt.list === 'ordered' ? false : 'ordered', 'user');
+      } else if (action === 'blockquote') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.setSelection(range.index, range.length, 'silent');
+        quill.format('blockquote', !fmt.blockquote, 'user');
+      } else if (action === 'code-block') {
+        var fmt = quill.getFormat(range.index, range.length);
+        quill.setSelection(range.index, range.length, 'silent');
+        quill.format('code-block', !fmt['code-block'], 'user');
+
+      /* link */
+      } else if (action === 'link') {
         var url = prompt('Enter URL:');
-        if (url) quill.format('link', url);
+        if (url) quill.formatText(range.index, range.length, 'link', url, 'user');
+
+      /* colour pickers */
+      } else if (action === 'color-text') {
+        fbBgPop.classList.remove('open');
+        positionPopover(fbTextPop, btn.getBoundingClientRect());
+        return; /* keep bar open */
+      } else if (action === 'color-bg') {
+        fbTextPop.classList.remove('open');
+        positionPopover(fbBgPop, btn.getBoundingClientRect());
+        return; /* keep bar open */
+
+      /* clear */
+      } else if (action === 'clean') {
+        quill.removeFormat(range.index, range.length, 'user');
+        hideBar(); return;
       }
-      updateActiveStates();
+
+      /* restore selection so bar active states reflect new format */
+      quill.setSelection(savedRange.index, savedRange.length, 'silent');
+      updateActive();
     });
 
-    /* Show on selection-change, hide on click outside */
+    /* ── event wiring ──────────────────────────────────────────────── */
+
+    /* 1 — Quill selection-change */
     quill.on('selection-change', function (range) {
-      if (range && range.length > 0) {
-        setTimeout(positionFloatBar, 10);
-      } else {
-        floatBar.classList.remove('ql-fb-show');
+      if (range && range.length > 0) { savedRange = range; tryShow(); }
+      else hideBar();
+    });
+
+    /* 2 — mouseup inside editor (catches cases Quill misses) */
+    quill.root.addEventListener('mouseup', function () { tryShow(); });
+
+    /* 3 — keyboard selection */
+    quill.root.addEventListener('keyup', function (e) {
+      if (e.shiftKey ||
+          (e.key === 'a' && (e.ctrlKey || e.metaKey)) ||
+          ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)) {
+        tryShow();
       }
     });
-    document.addEventListener('mouseup', function () {
-      setTimeout(positionFloatBar, 20);
-    });
+
+    /* 4 — hide on outside click (but not floatbar or colour pops) */
     document.addEventListener('mousedown', function (e) {
-      if (!floatBar.contains(e.target) && e.target.closest('#quillEditor') === null) {
-        floatBar.classList.remove('ql-fb-show');
+      var inBar  = floatBar.contains(e.target);
+      var inPops = fbTextPop.contains(e.target) || fbBgPop.contains(e.target) ||
+                   textPopover.contains(e.target) || bgPopover.contains(e.target);
+      var inEd   = quill.root.contains(e.target);
+      if (!inBar && !inPops && !inEd) {
+        hideBar();
+        fbTextPop.classList.remove('open');
+        fbBgPop.classList.remove('open');
       }
+    });
+
+    /* 5 — reposition on scroll/resize */
+    window.addEventListener('scroll', function () {
+      if (floatBar.classList.contains('fb-show')) tryShow();
+    }, { passive: true });
+    window.addEventListener('resize', function () {
+      if (floatBar.classList.contains('fb-show')) hideBar();
     });
   }
 
-  /* ── boot: load CSS + JS in parallel, init when both ready ── */
+  /* ── boot ──────────────────────────────────────────────────────────── */
   function boot() {
     Promise.all([loadCSS(QUILL_CSS), loadJS(QUILL_JS)])
       .then(function () {
-        requestAnimationFrame(function () {
-          requestAnimationFrame(initEditor);
-        });
+        requestAnimationFrame(function () { requestAnimationFrame(initEditor); });
       })
       .catch(function (err) {
-        console.error('Quill failed to load:', err);
+        console.error('Quill load failed:', err);
         var pl = document.getElementById('quillPlaceholder');
         if (pl) pl.innerHTML = '<span style="color:#e74c3c">⚠ Editor failed to load. Please refresh.</span>';
       });
   }
 
-  /* ── slug, schedule, tags — runs immediately, no DOMContentLoaded needed ── */
+  /* ── slug / schedule / tag controls (unchanged) ─────────────────── */
   function initPageControls() {
     var titleInput = document.getElementById('postTitle');
     var slugInput  = document.getElementById('postSlug');
@@ -768,11 +1084,55 @@ if ($edit_id && !$post) {
     var slugManual = slugInput.value.length > 0;
 
     titleInput.addEventListener('input', function () {
-      if (!slugManual)
-        slugInput.value = titleInput.value.toLowerCase()
-          .replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-').replace(/-+/g, '-');
-    });
+  if (!slugManual) {
+    let slug = titleInput.value.toLowerCase()
+      .replace(/[^a-z0-9\s-]/g,'')
+      .trim()
+      .replace(/\s+/g,'-')
+      .replace(/-+/g,'-');
+
+    slugInput.value = slug;
+
+    // ✅ UPDATE COUNTER MANUALLY
+    var slugCount = document.getElementById('slugCharCount');
+    var slugWrap  = document.getElementById('slugCounter');
+
+    if (slugCount) {
+      let len = slug.length;
+      if (len > 100) {
+        slugInput.value = slug.slice(0, 100);
+        len = 100;
+      }
+      slugCount.textContent = len;
+
+      if (slugWrap) {
+        slugWrap.style.color =
+          len >= 90 ? '#dc2626' :
+          len >= 75 ? '#d97706' :
+          'var(--ink-muted)';
+      }
+    }
+  }
+});
     slugInput.addEventListener('input', function () { slugManual = true; });
+    // Live character counters
+function initCounter(inputId, countId, counterId, max) {
+  var el = document.getElementById(inputId);
+  var cnt = document.getElementById(countId);
+  var wrap = document.getElementById(counterId);
+  if (!el || !cnt) return;
+  el.addEventListener('input', function() {
+    var len = this.value.length;
+    if (len > max) { this.value = this.value.slice(0, max); len = max; }
+    cnt.textContent = len;
+    if (wrap) wrap.style.color = len >= max * 0.9 ? '#dc2626' : len >= max * 0.75 ? '#d97706' : 'var(--ink-muted)';
+  });
+}
+initCounter('postTitle',     'titleCharCount',    'titleCounter',      100);
+initCounter('postSlug',      'slugCharCount',     'slugCounter',       100);
+initCounter('excerptField',  'excerptCharCount',  'excerptCounter',    200);
+initCounter('metaTitleField','metaTitleCount',    'metaTitleCounter',  100);
+initCounter('metaDescField', 'metaDescCount',     'metaDescCounter',   200);
 
     var statusSel = document.getElementById('statusSelect');
     var schedGrp  = document.getElementById('scheduleGroup');
@@ -781,28 +1141,147 @@ if ($edit_id && !$post) {
         schedGrp.style.display = this.value === 'scheduled' ? '' : 'none';
       });
     }
+    
+  }
 
-    document.querySelectorAll('.tag-suggestion').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var inp = document.querySelector('[name="tags"]');
-        if (!inp) return;
-        var cur = inp.value.split(',').map(function (t) { return t.trim(); }).filter(Boolean);
-        if (!cur.includes(btn.dataset.tag)) {
-          cur.push(btn.dataset.tag);
-          inp.value = cur.join(', ');
-          btn.style.background  = 'var(--pistachio-pale)';
-          btn.style.borderColor = 'var(--pistachio)';
-          btn.style.color       = 'var(--pistachio-dark)';
-        }
-      });
+  boot();
+  initPageControls();
+})();
+</script>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+
+  const input = document.getElementById("tagsInput");
+  const counter = document.getElementById("tagsCounter");
+
+  if (!input || !counter) return;
+
+  function normalizeTags(value) {
+    let tags = value.split(',')
+      .map(t => t.trim())
+      .filter(t => t.length > 0);
+
+    tags = [...new Set(tags)];
+    tags = tags.slice(0, 5);
+    tags = tags.map(tag => tag.substring(0, 30));
+
+    return tags;
+  }
+
+  function updateUI(rewrite = false) {
+  let raw = input.value;
+
+  let tags = raw.split(',')
+    .map(t => t.trim())
+    .filter(t => t.length > 0);
+
+  // 🚫 HARD LIMIT (PREVENT 6th TAG)
+  if (tags.length > 5) {
+    tags = tags.slice(0, 5);
+    rewrite = true; // force correction
+  }
+
+  counter.textContent = tags.length + "/5";
+
+  if (rewrite) {
+    tags = [...new Set(tags)];
+    tags = tags.map(tag => tag.substring(0, 30));
+    input.value = tags.join(', ');
+  }
+}
+
+  // Allow typing freely
+input.addEventListener("input", function (e) {
+
+  let cursorPos = input.selectionStart;
+  let raw = input.value;
+
+  let parts = raw.split(',');
+
+  let result = [];
+  let changed = false;
+
+  for (let i = 0; i < parts.length; i++) {
+    let tag = parts[i];
+
+    // Trim only for validation, not typing feel
+    let cleanTag = tag.trim();
+
+    // 🚫 HARD LIMIT: 30 CHARACTERS
+    if (cleanTag.length > 30) {
+      cleanTag = cleanTag.substring(0, 30);
+      changed = true;
+    }
+
+    if (cleanTag.length > 0) {
+      result.push(cleanTag);
+    }
+  }
+
+  // 🚫 LIMIT TO 5 TAGS
+  if (result.length > 5) {
+    result = result.slice(0, 5);
+    changed = true;
+
+    counter.style.color = "red";
+    setTimeout(() => counter.style.color = "", 800);
+  }
+
+  // ✅ ONLY rewrite when needed
+  if (changed) {
+    input.value = result.join(', ');
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  counter.textContent = result.length + "/5";
+});
+
+// Normalize only when needed
+input.addEventListener("blur", function () {
+  updateUI(true);
+});
+
+input.addEventListener("paste", function () {
+  setTimeout(() => updateUI(true), 50);
+});
+
+  updateUI();
+
+  document.querySelectorAll(".tag-suggestion").forEach(btn => {
+    btn.addEventListener("click", function () {
+
+      let current = normalizeTags(input.value);
+
+      if (current.length >= 5) {
+        counter.style.color = "red";
+        setTimeout(() => counter.style.color = "", 1200);
+        return;
+      }
+
+      let tag = this.dataset.tag.trim().substring(0, 30);
+
+      if (!current.includes(tag)) {
+        current.push(tag);
+      }
+
+      input.value = current.join(', ');
+      updateUI(true);
+
+      // UI highlight
+      this.style.background  = 'var(--pistachio-pale)';
+      this.style.borderColor = 'var(--pistachio)';
+      this.style.color       = 'var(--pistachio-dark)';
+    });
+  });
+
+  const form = document.getElementById("postForm");
+  if (form) {
+    form.addEventListener("submit", function () {
+      const tags = normalizeTags(input.value);
+      input.value = tags.join(', ');
     });
   }
 
-  /* Run both immediately — script is placed after DOM elements so they already exist */
-  boot();
-  initPageControls();
-
-})();
+});
 </script>
-
 <?php require_once __DIR__ . '/footer.php'; ?>

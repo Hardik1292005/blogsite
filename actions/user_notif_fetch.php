@@ -87,4 +87,15 @@ if ($r) {
     }
 }
 
+// Deduplicate: keep only the newest item per type+message combo
+$seen_keys = [];
+$deduped = [];
+foreach ($items as $it) {
+    $key = $it['type'] . '|' . $it['message'];
+    if (isset($seen_keys[$key])) continue;
+    $seen_keys[$key] = true;
+    $deduped[] = $it;
+}
+$items = $deduped;
+
 echo json_encode(['count' => $unread, 'items' => $items]);

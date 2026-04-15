@@ -47,6 +47,13 @@
               if (inp) inp.value = '';
               /* Hide subscribe button, show only message */
               if (btn) btn.style.display = 'none';
+            } else if (data.login_required) {
+              /* Redirect to login page */
+              showMsg(msg, '🔐 Please log in to subscribe…', 'error');
+              setTimeout(function () {
+                window.location.href = (typeof SITE_URL !== 'undefined' ? SITE_URL : '') + '/login.php';
+              }, 1200);
+              if (btn) { btn.disabled = false; btn.textContent = origText; }
             } else {
               showMsg(msg, data.message || '⚠ Something went wrong.', 'error');
               if (btn) { btn.disabled = false; btn.textContent = origText; }

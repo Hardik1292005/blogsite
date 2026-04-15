@@ -3,6 +3,18 @@
 // includes/mailer.php  —  Lightweight SMTP mailer (no external libraries)
 // =============================================================================
 
+function sendMail($to, $subject, $body) {
+    global $conn;
+
+    $result = smtpSendEmail($conn, $to, '', $subject, $body);
+
+    if (!$result['ok']) {
+        die("Email Error: " . $result['error']); // DEBUG
+    }
+
+    return true;
+}
+
 function getSmtpConfig($conn) {
     $keys = ['smtp_host','smtp_port','smtp_user','smtp_pass','smtp_from_name','smtp_from_email','smtp_encryption'];
     $cfg  = [];

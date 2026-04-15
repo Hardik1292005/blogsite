@@ -37,21 +37,62 @@ if ($action === 'block_comment') {
     echo json_encode(['success' => true, 'message' => 'Comment hidden.']); exit;
 }
 
-// Like a comment (no login required, track via session)
+// Toggle like on a comment (one like per viewer per comment)
 if ($action === 'like_comment') {
-    $liked_key = 'liked_comment_' . $comment_id;
-    if (!empty($_SESSION[$liked_key])) {
-        // Un-like
-        $conn->query("UPDATE comments SET likes=GREATEST(likes-1,0) WHERE id=$comment_id AND status='approved'");
-        unset($_SESSION[$liked_key]);
-        $liked = false;
+    $liked = false;
+
+    if (isLoggedIn()) {
+        $uid = (int)$_SESSION['user_id'];
+
+        // Check if already liked
+        $already = $conn->query("SELECT id FROM comment_likes WHERE comment_id=$comment_id AND user_id=$uid")->num_rows;
+
+        if ($already > 0) {
+            // ── Unlike ──
+            $conn->query("DELETE FROM comment_likes WHERE comment_id=$comment_id AND user_id=$uid");
+            $conn->query("UPDATE comments SET likes=GREATEST(0, likes-1) WHERE id=$comment_id AND status='approved'");
+            $liked = false;
+        } else {
+            // ── Like ──
+            $conn->query("INSERT IGNORE INTO comment_likes (comment_id, user_id) VALUES ($comment_id, $uid)");
+            if ($conn->affected_rows === 1) {
+                $conn->query("UPDATE comments SET likes=likes+1 WHERE id=$comment_id AND status='approved'");
+
+                // Notify comment owner
+                require_once __DIR__ . '/../includes/notify.php';
+                $row = $conn->query("SELECT cm.user_id, p.slug, p.title FROM comments cm JOIN posts p ON cm.post_id=p.id WHERE cm.id=$comment_id AND cm.status='approved'")->fetch_assoc();
+                if ($row && !empty($row['user_id'])) {
+                    $owner_id = (int)$row['user_id'];
+                    $liker_id = (int)$_SESSION['user_id'];
+                    if ($owner_id !== $liker_id) {
+                        $ln = $conn->query("SELECT name FROM users WHERE id=$liker_id")->fetch_assoc();
+                        $liker_name = $ln['name'] ?? 'Someone';
+                        $pt = mb_substr($row['title'] ?? '', 0, 50);
+                        $post_link = SITE_URL . '/post.php?slug=' . urlencode($row['slug'] ?? '') . '#comment-' . $comment_id;
+                        notify($conn, $owner_id, 'comment_like', '👍 Like on your comment', $liker_name . ' liked your comment on "' . $pt . '"', $post_link);
+                    }
+                }
+            }
+            $liked = true;
+        }
+
     } else {
-        $conn->query("UPDATE comments SET likes=likes+1 WHERE id=$comment_id AND status='approved'");
-        $_SESSION[$liked_key] = true;
-        $liked = true;
+        // ── Guest: session-based toggle ──
+        $liked_key = 'liked_comment_' . $comment_id;
+        if (empty($_SESSION[$liked_key])) {
+            $_SESSION[$liked_key] = true;
+            $conn->query("UPDATE comments SET likes=likes+1 WHERE id=$comment_id AND status='approved'");
+            $liked = true;
+        } else {
+            unset($_SESSION[$liked_key]);
+            $conn->query("UPDATE comments SET likes=GREATEST(0, likes-1) WHERE id=$comment_id AND status='approved'");
+            $liked = false;
+        }
     }
-    $likes = $conn->query("SELECT likes FROM comments WHERE id=$comment_id")->fetch_assoc()['likes'] ?? 0;
-    echo json_encode(['success' => true, 'liked' => $liked, 'likes' => (int)$likes]); exit;
+
+    $likes = (int)($conn->query("SELECT likes FROM comments WHERE id=$comment_id")->fetch_assoc()['likes'] ?? 0);
+    echo json_encode(['success' => true, 'liked' => $liked, 'likes' => $likes]);
+    exit;
 }
 
 // Delete own comment (must be logged in and own the comment, or admin/editor, or author of the post)

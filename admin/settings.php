@@ -40,10 +40,26 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
             $success = 'SMS / OTP settings saved!';
 
         } elseif ($section === 'contact_info') {
-            foreach (['contact_email','contact_phone','contact_location','contact_response_time'] as $sk) {
-                $sv = $conn->real_escape_string(trim($_POST[$sk] ?? ''));
-                $conn->query("INSERT INTO `settings`(`key`,`value`) VALUES('$sk','$sv') ON DUPLICATE KEY UPDATE `value`='$sv'");
-            }
+            // Save phone code separately
+            $phone_code = $conn->real_escape_string(trim($_POST['contact_phone_code'] ?? '+91'));
+            $conn->query("INSERT INTO `settings`(`key`,`value`) VALUES('contact_phone_code','$phone_code') ON DUPLICATE KEY UPDATE `value`='$phone_code'");
+
+            // Save email (as-is)
+            $sv = $conn->real_escape_string(trim($_POST['contact_email'] ?? ''));
+            $conn->query("INSERT INTO `settings`(`key`,`value`) VALUES('contact_email','$sv') ON DUPLICATE KEY UPDATE `value`='$sv'");
+
+            // Save phone — digits only, max 10
+            $sv = $conn->real_escape_string(substr(preg_replace('/\D/', '', $_POST['contact_phone'] ?? ''), 0, 10));
+            $conn->query("INSERT INTO `settings`(`key`,`value`) VALUES('contact_phone','$sv') ON DUPLICATE KEY UPDATE `value`='$sv'");
+
+            // Save location — max 100 chars
+            $sv = $conn->real_escape_string(mb_substr(trim($_POST['contact_location'] ?? ''), 0, 100));
+            $conn->query("INSERT INTO `settings`(`key`,`value`) VALUES('contact_location','$sv') ON DUPLICATE KEY UPDATE `value`='$sv'");
+
+            // Save response time — max 50 chars
+            $sv = $conn->real_escape_string(mb_substr(trim($_POST['contact_response_time'] ?? ''), 0, 50));
+            $conn->query("INSERT INTO `settings`(`key`,`value`) VALUES('contact_response_time','$sv') ON DUPLICATE KEY UPDATE `value`='$sv'");
+
             $success = 'Contact information saved!';
 
         } elseif ($section === 'tags_widget') {
@@ -56,13 +72,26 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
             // General settings
             if ($section === 'general') {
                 foreach (['site_name','site_url','tagline','hero_desc','per_page'] as $sk) {
-                    $sv = $conn->real_escape_string(trim($_POST[$sk] ?? ''));
+    $sv = trim($_POST[$sk] ?? '');
+
+    // ✅ Apply limits
+    if ($sk === 'site_name') $sv = substr($sv, 0, 15);
+    if ($sk === 'tagline') $sv = substr($sv, 0, 50);
+    if ($sk === 'hero_desc') $sv = substr($sv, 0, 100);
+
+    $sv = $conn->real_escape_string($sv);
                     $conn->query("INSERT INTO `settings`(`key`,`value`) VALUES('$sk','$sv') ON DUPLICATE KEY UPDATE `value`='$sv'");
                 }
                 $success = 'General settings saved!';
             } elseif ($section === 'seo') {
                 foreach (['meta_title','meta_desc','ga_id'] as $sk) {
-                    $sv = $conn->real_escape_string(trim($_POST[$sk] ?? ''));
+    $sv = trim($_POST[$sk] ?? '');
+
+    // ✅ Apply limits
+    if ($sk === 'meta_title') $sv = substr($sv, 0, 50);
+    if ($sk === 'meta_desc') $sv = substr($sv, 0, 100);
+
+    $sv = $conn->real_escape_string($sv);
                     $conn->query("INSERT INTO `settings`(`key`,`value`) VALUES('$sk','$sv') ON DUPLICATE KEY UPDATE `value`='$sv'");
                 }
                 $success = 'SEO settings saved!';
@@ -130,7 +159,8 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
         <div class="settings-grid-2" style="margin-bottom:0">
           <div class="form-group">
             <label class="form-label">Site Name</label>
-            <input type="text" name="site_name" class="form-input" value="<?= htmlspecialchars(getSetting($conn,'site_name',siteName())) ?>">
+            <input type="text" name="site_name" maxlength="15" class="form-input"
+ value="<?= htmlspecialchars(getSetting($conn,'site_name',siteName())) ?>">
           </div>
           <div class="form-group">
             <label class="form-label">Site URL</label>
@@ -140,13 +170,13 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
         <!-- Row 2: Hero Tagline (full width) -->
         <div class="form-group">
           <label class="form-label">Hero Tagline <span style="font-weight:400;font-size:0.82rem;color:var(--ink-muted)">— big heading on homepage (leave blank for default styled heading)</span></label>
-          <input type="text" name="tagline" class="form-input" placeholder="e.g. Share Knowledge, Build Your Brand" value="<?= htmlspecialchars(getSetting($conn,'tagline','')) ?>">
+          <input type="text" name="tagline" maxlength="50" class="form-input" placeholder="e.g. Share Knowledge, Build Your Brand" value="<?= htmlspecialchars(getSetting($conn,'tagline','')) ?>">
           <div class="form-hint">Shown as the main H1 headline. Leave empty to use the default styled heading with italic accent.</div>
         </div>
         <!-- Row 3: Hero Description (full width) -->
         <div class="form-group">
           <label class="form-label">Hero Description <span style="font-weight:400;font-size:0.82rem;color:var(--ink-muted)">— subtitle shown below the tagline</span></label>
-          <textarea name="hero_desc" class="form-textarea" rows="2" placeholder="Discover insightful articles on technology, marketing, design, and business."><?= htmlspecialchars(getSetting($conn,'hero_desc','')) ?></textarea>
+          <textarea name="hero_desc" maxlength="100" class="form-textarea" rows="2" placeholder="Discover insightful articles on technology, marketing, design, and business."><?= htmlspecialchars(getSetting($conn,'hero_desc','')) ?></textarea>
           <div class="form-hint">Short description shown under the headline. Leave empty for default text.</div>
         </div>
         <!-- Row 4: Posts per Page (half width) -->
@@ -172,11 +202,11 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
         <input type="hidden" name="form_section" value="seo">
         <div class="form-group">
           <label class="form-label">Default Meta Title</label>
-          <input type="text" name="meta_title" class="form-input" placeholder="<?= siteName() ?> - Share Knowledge" value="<?= htmlspecialchars(getSetting($conn,'meta_title','')) ?>">
+          <input type="text" name="meta_title" maxlength="50" class="form-input" placeholder="<?= siteName() ?> - Share Knowledge" value="<?= htmlspecialchars(getSetting($conn,'meta_title','')) ?>">
         </div>
         <div class="form-group">
           <label class="form-label">Default Meta Description</label>
-          <textarea name="meta_desc" class="form-textarea" rows="3" placeholder="A professional blog for sharing knowledge..."><?= htmlspecialchars(getSetting($conn,'meta_desc','')) ?></textarea>
+          <textarea name="meta_desc" maxlength="100" class="form-textarea" rows="3" placeholder="A professional blog for sharing knowledge..."><?= htmlspecialchars(getSetting($conn,'meta_desc','')) ?></textarea>
         </div>
         <div class="form-group">
           <label class="form-label">Google Analytics ID</label>
@@ -243,17 +273,373 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
             <input type="email" name="contact_email" class="form-input" placeholder="hello@yourdomain.com" value="<?= htmlspecialchars(getSetting($conn,'contact_email','hello@blogsite.com')) ?>">
           </div>
           <div class="form-group">
-            <label class="form-label">📞 Phone Number</label>
-            <input type="text" name="contact_phone" class="form-input" placeholder="+1 (555) 000-0000" value="<?= htmlspecialchars(getSetting($conn,'contact_phone','+1 (555) 000-0000')) ?>">
-          </div>
+  <label class="form-label">📞 Phone Number</label>
+  <?php $saved_code = getSetting($conn,'contact_phone_code','+91') ?: '+91'; ?>
+  <input type="hidden" name="contact_phone_code" id="phoneCodeInput" value="<?= htmlspecialchars($saved_code) ?>">
+
+  <!-- Phone input row -->
+  <div id="phoneWrap" style="display:flex;border:1.5px solid var(--border-dark);border-radius:var(--radius-sm);overflow:visible;background:var(--white);transition:border-color .2s;position:relative">
+
+    <!-- Country trigger button -->
+    <button type="button" id="ccTrigger"
+      style="display:flex;align-items:center;gap:6px;padding:10px 12px;border:none;border-right:1.5px solid var(--border-dark);background:var(--cream);cursor:pointer;font-size:0.88rem;font-family:var(--font-body);color:var(--ink);white-space:nowrap;flex-shrink:0;border-radius:var(--radius-sm) 0 0 var(--radius-sm);outline:none;transition:background .15s">
+      <span id="ccFlag" style="font-size:1.1rem">🇮🇳</span>
+      <span id="ccCode" style="font-weight:600"><?= htmlspecialchars($saved_code) ?></span>
+      <svg id="ccArrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:.5;transition:transform .15s"><polyline points="6 9 12 15 18 9"/></svg>
+    </button>
+
+    <!-- Phone digits input -->
+    <input type="tel" name="contact_phone" id="phoneInput"
+      value="<?= htmlspecialchars(getSetting($conn,'contact_phone','')) ?>"
+      maxlength="10" placeholder="10-digit number"
+      style="flex:1;border:none;outline:none;padding:10px 14px;font-size:0.92rem;font-family:var(--font-body);background:transparent;color:var(--ink);min-width:0">
+
+    <!-- Dropdown panel — absolutely positioned below the trigger -->
+    <div id="ccDropdown" style="display:none;position:absolute;top:calc(100% + 4px);left:0;width:320px;background:var(--white);border:1.5px solid var(--border-dark);border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,0.15);z-index:9999;overflow:hidden">
+      <!-- Search -->
+      <div style="padding:10px 12px;border-bottom:1px solid var(--border)">
+        <div style="display:flex;align-items:center;gap:8px;background:var(--cream);border:1px solid var(--border-dark);border-radius:8px;padding:7px 12px">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input type="text" id="ccSearch" placeholder="Search country or code..." autocomplete="off"
+            style="border:none;outline:none;background:transparent;font-size:0.85rem;font-family:var(--font-body);color:var(--ink);width:100%">
+        </div>
+      </div>
+      <!-- Country list -->
+      <ul id="ccList" style="max-height:240px;overflow-y:auto;margin:0;padding:4px 0;list-style:none;scrollbar-width:thin;scrollbar-color:var(--border-dark) transparent"></ul>
+    </div>
+  </div>
+
+  <div id="phoneError" style="display:none;color:#e74c3c;font-size:0.8rem;margin-top:5px">⚠️ Enter exactly 10 digits (numbers only).</div>
+  <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:4px"><span id="phoneCount"><?= strlen(getSetting($conn,'contact_phone','')) ?></span>/10 digits</div>
+
+  <script>
+  (function() {
+    // ── All countries A→Z ─────────────────────────────────────────────────────
+    var COUNTRIES = [
+      {c:'AF',f:'🇦🇫',n:'Afghanistan',d:'+93'},
+      {c:'AL',f:'🇦🇱',n:'Albania',d:'+355'},
+      {c:'DZ',f:'🇩🇿',n:'Algeria',d:'+213'},
+      {c:'AD',f:'🇦🇩',n:'Andorra',d:'+376'},
+      {c:'AO',f:'🇦🇴',n:'Angola',d:'+244'},
+      {c:'AG',f:'🇦🇬',n:'Antigua & Barbuda',d:'+1268'},
+      {c:'AR',f:'🇦🇷',n:'Argentina',d:'+54'},
+      {c:'AM',f:'🇦🇲',n:'Armenia',d:'+374'},
+      {c:'AU',f:'🇦🇺',n:'Australia',d:'+61'},
+      {c:'AT',f:'🇦🇹',n:'Austria',d:'+43'},
+      {c:'AZ',f:'🇦🇿',n:'Azerbaijan',d:'+994'},
+      {c:'BS',f:'🇧🇸',n:'Bahamas',d:'+1242'},
+      {c:'BH',f:'🇧🇭',n:'Bahrain',d:'+973'},
+      {c:'BD',f:'🇧🇩',n:'Bangladesh',d:'+880'},
+      {c:'BB',f:'🇧🇧',n:'Barbados',d:'+1246'},
+      {c:'BY',f:'🇧🇾',n:'Belarus',d:'+375'},
+      {c:'BE',f:'🇧🇪',n:'Belgium',d:'+32'},
+      {c:'BZ',f:'🇧🇿',n:'Belize',d:'+501'},
+      {c:'BJ',f:'🇧🇯',n:'Benin',d:'+229'},
+      {c:'BT',f:'🇧🇹',n:'Bhutan',d:'+975'},
+      {c:'BO',f:'🇧🇴',n:'Bolivia',d:'+591'},
+      {c:'BA',f:'🇧🇦',n:'Bosnia & Herzegovina',d:'+387'},
+      {c:'BW',f:'🇧🇼',n:'Botswana',d:'+267'},
+      {c:'BR',f:'🇧🇷',n:'Brazil',d:'+55'},
+      {c:'BN',f:'🇧🇳',n:'Brunei',d:'+673'},
+      {c:'BG',f:'🇧🇬',n:'Bulgaria',d:'+359'},
+      {c:'BF',f:'🇧🇫',n:'Burkina Faso',d:'+226'},
+      {c:'BI',f:'🇧🇮',n:'Burundi',d:'+257'},
+      {c:'CV',f:'🇨🇻',n:'Cape Verde',d:'+238'},
+      {c:'KH',f:'🇰🇭',n:'Cambodia',d:'+855'},
+      {c:'CM',f:'🇨🇲',n:'Cameroon',d:'+237'},
+      {c:'CA',f:'🇨🇦',n:'Canada',d:'+1'},
+      {c:'CF',f:'🇨🇫',n:'Central African Rep.',d:'+236'},
+      {c:'TD',f:'🇹🇩',n:'Chad',d:'+235'},
+      {c:'CL',f:'🇨🇱',n:'Chile',d:'+56'},
+      {c:'CN',f:'🇨🇳',n:'China',d:'+86'},
+      {c:'CO',f:'🇨🇴',n:'Colombia',d:'+57'},
+      {c:'KM',f:'🇰🇲',n:'Comoros',d:'+269'},
+      {c:'CG',f:'🇨🇬',n:'Congo',d:'+242'},
+      {c:'CR',f:'🇨🇷',n:'Costa Rica',d:'+506'},
+      {c:'HR',f:'🇭🇷',n:'Croatia',d:'+385'},
+      {c:'CU',f:'🇨🇺',n:'Cuba',d:'+53'},
+      {c:'CY',f:'🇨🇾',n:'Cyprus',d:'+357'},
+      {c:'CZ',f:'🇨🇿',n:'Czech Republic',d:'+420'},
+      {c:'DK',f:'🇩🇰',n:'Denmark',d:'+45'},
+      {c:'DJ',f:'🇩🇯',n:'Djibouti',d:'+253'},
+      {c:'DM',f:'🇩🇲',n:'Dominica',d:'+1767'},
+      {c:'DO',f:'🇩🇴',n:'Dominican Republic',d:'+1809'},
+      {c:'EC',f:'🇪🇨',n:'Ecuador',d:'+593'},
+      {c:'EG',f:'🇪🇬',n:'Egypt',d:'+20'},
+      {c:'SV',f:'🇸🇻',n:'El Salvador',d:'+503'},
+      {c:'GQ',f:'🇬🇶',n:'Equatorial Guinea',d:'+240'},
+      {c:'ER',f:'🇪🇷',n:'Eritrea',d:'+291'},
+      {c:'EE',f:'🇪🇪',n:'Estonia',d:'+372'},
+      {c:'SZ',f:'🇸🇿',n:'Eswatini',d:'+268'},
+      {c:'ET',f:'🇪🇹',n:'Ethiopia',d:'+251'},
+      {c:'FJ',f:'🇫🇯',n:'Fiji',d:'+679'},
+      {c:'FI',f:'🇫🇮',n:'Finland',d:'+358'},
+      {c:'FR',f:'🇫🇷',n:'France',d:'+33'},
+      {c:'GA',f:'🇬🇦',n:'Gabon',d:'+241'},
+      {c:'GM',f:'🇬🇲',n:'Gambia',d:'+220'},
+      {c:'GE',f:'🇬🇪',n:'Georgia',d:'+995'},
+      {c:'DE',f:'🇩🇪',n:'Germany',d:'+49'},
+      {c:'GH',f:'🇬🇭',n:'Ghana',d:'+233'},
+      {c:'GR',f:'🇬🇷',n:'Greece',d:'+30'},
+      {c:'GD',f:'🇬🇩',n:'Grenada',d:'+1473'},
+      {c:'GT',f:'🇬🇹',n:'Guatemala',d:'+502'},
+      {c:'GN',f:'🇬🇳',n:'Guinea',d:'+224'},
+      {c:'GW',f:'🇬🇼',n:'Guinea-Bissau',d:'+245'},
+      {c:'GY',f:'🇬🇾',n:'Guyana',d:'+592'},
+      {c:'HT',f:'🇭🇹',n:'Haiti',d:'+509'},
+      {c:'HN',f:'🇭🇳',n:'Honduras',d:'+504'},
+      {c:'HU',f:'🇭🇺',n:'Hungary',d:'+36'},
+      {c:'IS',f:'🇮🇸',n:'Iceland',d:'+354'},
+      {c:'IN',f:'🇮🇳',n:'India',d:'+91'},
+      {c:'ID',f:'🇮🇩',n:'Indonesia',d:'+62'},
+      {c:'IR',f:'🇮🇷',n:'Iran',d:'+98'},
+      {c:'IQ',f:'🇮🇶',n:'Iraq',d:'+964'},
+      {c:'IE',f:'🇮🇪',n:'Ireland',d:'+353'},
+      {c:'IL',f:'🇮🇱',n:'Israel',d:'+972'},
+      {c:'IT',f:'🇮🇹',n:'Italy',d:'+39'},
+      {c:'JM',f:'🇯🇲',n:'Jamaica',d:'+1876'},
+      {c:'JP',f:'🇯🇵',n:'Japan',d:'+81'},
+      {c:'JO',f:'🇯🇴',n:'Jordan',d:'+962'},
+      {c:'KZ',f:'🇰🇿',n:'Kazakhstan',d:'+7'},
+      {c:'KE',f:'🇰🇪',n:'Kenya',d:'+254'},
+      {c:'KI',f:'🇰🇮',n:'Kiribati',d:'+686'},
+      {c:'KW',f:'🇰🇼',n:'Kuwait',d:'+965'},
+      {c:'KG',f:'🇰🇬',n:'Kyrgyzstan',d:'+996'},
+      {c:'LA',f:'🇱🇦',n:'Laos',d:'+856'},
+      {c:'LV',f:'🇱🇻',n:'Latvia',d:'+371'},
+      {c:'LB',f:'🇱🇧',n:'Lebanon',d:'+961'},
+      {c:'LS',f:'🇱🇸',n:'Lesotho',d:'+266'},
+      {c:'LR',f:'🇱🇷',n:'Liberia',d:'+231'},
+      {c:'LY',f:'🇱🇾',n:'Libya',d:'+218'},
+      {c:'LI',f:'🇱🇮',n:'Liechtenstein',d:'+423'},
+      {c:'LT',f:'🇱🇹',n:'Lithuania',d:'+370'},
+      {c:'LU',f:'🇱🇺',n:'Luxembourg',d:'+352'},
+      {c:'MG',f:'🇲🇬',n:'Madagascar',d:'+261'},
+      {c:'MW',f:'🇲🇼',n:'Malawi',d:'+265'},
+      {c:'MY',f:'🇲🇾',n:'Malaysia',d:'+60'},
+      {c:'MV',f:'🇲🇻',n:'Maldives',d:'+960'},
+      {c:'ML',f:'🇲🇱',n:'Mali',d:'+223'},
+      {c:'MT',f:'🇲🇹',n:'Malta',d:'+356'},
+      {c:'MH',f:'🇲🇭',n:'Marshall Islands',d:'+692'},
+      {c:'MR',f:'🇲🇷',n:'Mauritania',d:'+222'},
+      {c:'MU',f:'🇲🇺',n:'Mauritius',d:'+230'},
+      {c:'MX',f:'🇲🇽',n:'Mexico',d:'+52'},
+      {c:'FM',f:'🇫🇲',n:'Micronesia',d:'+691'},
+      {c:'MD',f:'🇲🇩',n:'Moldova',d:'+373'},
+      {c:'MC',f:'🇲🇨',n:'Monaco',d:'+377'},
+      {c:'MN',f:'🇲🇳',n:'Mongolia',d:'+976'},
+      {c:'ME',f:'🇲🇪',n:'Montenegro',d:'+382'},
+      {c:'MA',f:'🇲🇦',n:'Morocco',d:'+212'},
+      {c:'MZ',f:'🇲🇿',n:'Mozambique',d:'+258'},
+      {c:'MM',f:'🇲🇲',n:'Myanmar',d:'+95'},
+      {c:'NA',f:'🇳🇦',n:'Namibia',d:'+264'},
+      {c:'NR',f:'🇳🇷',n:'Nauru',d:'+674'},
+      {c:'NP',f:'🇳🇵',n:'Nepal',d:'+977'},
+      {c:'NL',f:'🇳🇱',n:'Netherlands',d:'+31'},
+      {c:'NZ',f:'🇳🇿',n:'New Zealand',d:'+64'},
+      {c:'NI',f:'🇳🇮',n:'Nicaragua',d:'+505'},
+      {c:'NE',f:'🇳🇪',n:'Niger',d:'+227'},
+      {c:'NG',f:'🇳🇬',n:'Nigeria',d:'+234'},
+      {c:'NO',f:'🇳🇴',n:'Norway',d:'+47'},
+      {c:'OM',f:'🇴🇲',n:'Oman',d:'+968'},
+      {c:'PK',f:'🇵🇰',n:'Pakistan',d:'+92'},
+      {c:'PW',f:'🇵🇼',n:'Palau',d:'+680'},
+      {c:'PA',f:'🇵🇦',n:'Panama',d:'+507'},
+      {c:'PG',f:'🇵🇬',n:'Papua New Guinea',d:'+675'},
+      {c:'PY',f:'🇵🇾',n:'Paraguay',d:'+595'},
+      {c:'PE',f:'🇵🇪',n:'Peru',d:'+51'},
+      {c:'PH',f:'🇵🇭',n:'Philippines',d:'+63'},
+      {c:'PL',f:'🇵🇱',n:'Poland',d:'+48'},
+      {c:'PT',f:'🇵🇹',n:'Portugal',d:'+351'},
+      {c:'QA',f:'🇶🇦',n:'Qatar',d:'+974'},
+      {c:'RO',f:'🇷🇴',n:'Romania',d:'+40'},
+      {c:'RU',f:'🇷🇺',n:'Russia',d:'+7'},
+      {c:'RW',f:'🇷🇼',n:'Rwanda',d:'+250'},
+      {c:'KN',f:'🇰🇳',n:'Saint Kitts & Nevis',d:'+1869'},
+      {c:'LC',f:'🇱🇨',n:'Saint Lucia',d:'+1758'},
+      {c:'VC',f:'🇻🇨',n:'Saint Vincent',d:'+1784'},
+      {c:'WS',f:'🇼🇸',n:'Samoa',d:'+685'},
+      {c:'SM',f:'🇸🇲',n:'San Marino',d:'+378'},
+      {c:'ST',f:'🇸🇹',n:'São Tomé & Príncipe',d:'+239'},
+      {c:'SA',f:'🇸🇦',n:'Saudi Arabia',d:'+966'},
+      {c:'SN',f:'🇸🇳',n:'Senegal',d:'+221'},
+      {c:'RS',f:'🇷🇸',n:'Serbia',d:'+381'},
+      {c:'SC',f:'🇸🇨',n:'Seychelles',d:'+248'},
+      {c:'SL',f:'🇸🇱',n:'Sierra Leone',d:'+232'},
+      {c:'SG',f:'🇸🇬',n:'Singapore',d:'+65'},
+      {c:'SK',f:'🇸🇰',n:'Slovakia',d:'+421'},
+      {c:'SI',f:'🇸🇮',n:'Slovenia',d:'+386'},
+      {c:'SB',f:'🇸🇧',n:'Solomon Islands',d:'+677'},
+      {c:'SO',f:'🇸🇴',n:'Somalia',d:'+252'},
+      {c:'ZA',f:'🇿🇦',n:'South Africa',d:'+27'},
+      {c:'SS',f:'🇸🇸',n:'South Sudan',d:'+211'},
+      {c:'ES',f:'🇪🇸',n:'Spain',d:'+34'},
+      {c:'LK',f:'🇱🇰',n:'Sri Lanka',d:'+94'},
+      {c:'SD',f:'🇸🇩',n:'Sudan',d:'+249'},
+      {c:'SR',f:'🇸🇷',n:'Suriname',d:'+597'},
+      {c:'SE',f:'🇸🇪',n:'Sweden',d:'+46'},
+      {c:'CH',f:'🇨🇭',n:'Switzerland',d:'+41'},
+      {c:'SY',f:'🇸🇾',n:'Syria',d:'+963'},
+      {c:'TW',f:'🇹🇼',n:'Taiwan',d:'+886'},
+      {c:'TJ',f:'🇹🇯',n:'Tajikistan',d:'+992'},
+      {c:'TZ',f:'🇹🇿',n:'Tanzania',d:'+255'},
+      {c:'TH',f:'🇹🇭',n:'Thailand',d:'+66'},
+      {c:'TL',f:'🇹🇱',n:'Timor-Leste',d:'+670'},
+      {c:'TG',f:'🇹🇬',n:'Togo',d:'+228'},
+      {c:'TO',f:'🇹🇴',n:'Tonga',d:'+676'},
+      {c:'TT',f:'🇹🇹',n:'Trinidad & Tobago',d:'+1868'},
+      {c:'TN',f:'🇹🇳',n:'Tunisia',d:'+216'},
+      {c:'TR',f:'🇹🇷',n:'Turkey',d:'+90'},
+      {c:'TM',f:'🇹🇲',n:'Turkmenistan',d:'+993'},
+      {c:'TV',f:'🇹🇻',n:'Tuvalu',d:'+688'},
+      {c:'UG',f:'🇺🇬',n:'Uganda',d:'+256'},
+      {c:'UA',f:'🇺🇦',n:'Ukraine',d:'+380'},
+      {c:'AE',f:'🇦🇪',n:'United Arab Emirates',d:'+971'},
+      {c:'GB',f:'🇬🇧',n:'United Kingdom',d:'+44'},
+      {c:'US',f:'🇺🇸',n:'United States',d:'+1'},
+      {c:'UY',f:'🇺🇾',n:'Uruguay',d:'+598'},
+      {c:'UZ',f:'🇺🇿',n:'Uzbekistan',d:'+998'},
+      {c:'VU',f:'🇻🇺',n:'Vanuatu',d:'+678'},
+      {c:'VA',f:'🇻🇦',n:'Vatican City',d:'+379'},
+      {c:'VE',f:'🇻🇪',n:'Venezuela',d:'+58'},
+      {c:'VN',f:'🇻🇳',n:'Vietnam',d:'+84'},
+      {c:'YE',f:'🇾🇪',n:'Yemen',d:'+967'},
+      {c:'ZM',f:'🇿🇲',n:'Zambia',d:'+260'},
+      {c:'ZW',f:'🇿🇼',n:'Zimbabwe',d:'+263'},
+    ];
+
+    var savedCode = '<?= htmlspecialchars($saved_code) ?>';
+    var trigger   = document.getElementById('ccTrigger');
+    var dropdown  = document.getElementById('ccDropdown');
+    var search    = document.getElementById('ccSearch');
+    var list      = document.getElementById('ccList');
+    var flagEl    = document.getElementById('ccFlag');
+    var codeEl    = document.getElementById('ccCode');
+    var arrow     = document.getElementById('ccArrow');
+    var codeInput = document.getElementById('phoneCodeInput');
+    var phoneWrap = document.getElementById('phoneWrap');
+    var isOpen    = false;
+
+    // ── Find saved country
+    var active = COUNTRIES.find(function(c){ return c.d === savedCode; }) || COUNTRIES.find(function(c){ return c.c==='IN'; });
+
+    function setCountry(country) {
+      active = country;
+      flagEl.textContent  = country.f;
+      codeEl.textContent  = country.d;
+      codeInput.value     = country.d;
+    }
+    setCountry(active);
+
+    // ── Render list
+    function renderList(filter) {
+      filter = (filter || '').toLowerCase();
+      list.innerHTML = '';
+      var shown = 0;
+      COUNTRIES.forEach(function(c) {
+        if (filter && c.n.toLowerCase().indexOf(filter) < 0 && c.d.indexOf(filter) < 0 && c.c.toLowerCase().indexOf(filter) < 0) return;
+        var li = document.createElement('li');
+        li.style.cssText = 'display:flex;align-items:center;gap:10px;padding:9px 14px;cursor:pointer;font-size:0.87rem;transition:background .1s;' + (c.d===active.d&&c.c===active.c?'background:var(--pistachio-pale);':'');
+        li.innerHTML = '<span style="font-size:1.15rem;flex-shrink:0">'+c.f+'</span>'
+          + '<span style="color:var(--ink-muted);font-size:0.75rem;font-weight:700;min-width:24px">'+c.c+'</span>'
+          + '<span style="flex:1;color:var(--ink)">'+c.n+'</span>'
+          + '<span style="color:var(--pistachio-dark);font-weight:700;font-size:0.85rem">'+c.d+'</span>';
+        li.addEventListener('mouseenter', function(){ li.style.background='var(--pistachio-pale)'; });
+        li.addEventListener('mouseleave', function(){ li.style.background = (c.d===active.d&&c.c===active.c) ? 'var(--pistachio-pale)' : ''; });
+        li.addEventListener('click', function() {
+          setCountry(c);
+          close();
+        });
+        list.appendChild(li);
+        shown++;
+      });
+      if (shown === 0) {
+        var empty = document.createElement('li');
+        empty.style.cssText = 'padding:16px;text-align:center;color:var(--ink-muted);font-size:0.85rem';
+        empty.textContent = 'No results found';
+        list.appendChild(empty);
+      }
+    }
+
+    function open() {
+      renderList('');
+      dropdown.style.display = 'block';
+      arrow.style.transform  = 'rotate(180deg)';
+      trigger.style.background = 'var(--pistachio-pale)';
+      isOpen = true;
+      setTimeout(function(){ search.focus(); }, 60);
+      // Scroll active into view
+      setTimeout(function(){
+        var active_li = list.querySelector('li[style*="pistachio-pale"]');
+        if (active_li) active_li.scrollIntoView({ block:'nearest' });
+      }, 80);
+    }
+    function close() {
+      dropdown.style.display = 'none';
+      arrow.style.transform  = 'rotate(0)';
+      trigger.style.background = 'var(--cream)';
+      search.value = '';
+      isOpen = false;
+    }
+
+    trigger.addEventListener('click', function(e){ e.stopPropagation(); isOpen ? close() : open(); });
+    search.addEventListener('input', function(){ renderList(this.value); });
+    document.addEventListener('click', function(e){
+      if (!dropdown.contains(e.target) && e.target !== trigger) close();
+    });
+    document.addEventListener('keydown', function(e){ if (e.key==='Escape' && isOpen) close(); });
+
+    // ── Phone digit validation ─────────────────────────────────────────────
+    var phoneInput = document.getElementById('phoneInput');
+    var phoneCount = document.getElementById('phoneCount');
+    var phoneError = document.getElementById('phoneError');
+
+    phoneInput.addEventListener('input', function() {
+      this.value = this.value.replace(/\D/g, '').slice(0, 10);
+      phoneCount.textContent = this.value.length;
+      var valid = this.value.length === 0 || this.value.length === 10;
+      phoneError.style.display   = valid ? 'none' : 'block';
+      phoneWrap.style.borderColor = valid ? '' : '#e74c3c';
+    });
+    phoneInput.addEventListener('keypress', function(e){ if(!/\d/.test(e.key)) e.preventDefault(); });
+
+    var form = phoneInput.closest('form');
+    if (form) {
+      form.addEventListener('submit', function(e) {
+        var v = phoneInput.value;
+        if (v.length > 0 && v.length !== 10) {
+          e.preventDefault();
+          phoneError.style.display    = 'block';
+          phoneWrap.style.borderColor = '#e74c3c';
+          phoneInput.focus();
+        }
+      });
+    }
+  })();
+  </script>
+</div>
           <div class="form-group">
-            <label class="form-label">📍 Location</label>
-            <input type="text" name="contact_location" class="form-input" placeholder="City, Country" value="<?= htmlspecialchars(getSetting($conn,'contact_location','San Francisco, CA, USA')) ?>">
-          </div>
+  <label class="form-label">📍 Location</label>
+  <input type="text" name="contact_location" id="locationInput"
+    class="form-input"
+    value="<?= htmlspecialchars(getSetting($conn,'contact_location','')) ?>"
+    maxlength="100"
+    placeholder="City, State, Country">
+  <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:4px;text-align:right">
+    <span id="locationCount"><?= strlen(getSetting($conn,'contact_location','')) ?></span>/100 characters
+  </div>
+</div>
           <div class="form-group">
-            <label class="form-label">⏱️ Response Time</label>
-            <input type="text" name="contact_response_time" class="form-input" placeholder="Within 24-48 hours" value="<?= htmlspecialchars(getSetting($conn,'contact_response_time','Within 24-48 hours')) ?>">
-          </div>
+  <label class="form-label">⚙️ Response Time</label>
+  <input type="text" name="contact_response_time" id="responseInput"
+    class="form-input"
+    value="<?= htmlspecialchars(getSetting($conn,'contact_response_time','')) ?>"
+    maxlength="50"
+    placeholder="e.g. Within 24–48 hours">
+  <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:4px;text-align:right">
+    <span id="responseCount"><?= strlen(getSetting($conn,'contact_response_time','')) ?></span>/50 characters
+  </div>
+</div>
         </div>
         <button type="submit" class="btn btn-primary" style="margin-top:8px">Save Contact Info</button>
       </form>
@@ -741,6 +1127,43 @@ document.querySelectorAll('.stab').forEach(function(btn) {
     if (f.querySelector('input[name="form_section"]')) asyncForm(f);
   });
 })();
+</script>
+
+<script>
+function setupCounter(inputName, max) {
+  const input = document.querySelector(`[name="${inputName}"]`);
+  if (!input) return;
+
+  const counter = document.createElement('div');
+  counter.style.fontSize = '0.75rem';
+  counter.style.color = 'var(--ink-muted)';
+  counter.style.textAlign = 'right';
+  counter.style.marginTop = '4px';
+
+  input.parentNode.appendChild(counter);
+
+  function update() {
+    let len = input.value.length;
+
+    if (len > max) {
+      input.value = input.value.substring(0, max);
+      len = max;
+    }
+
+    counter.textContent = `${len}/${max}`;
+    counter.style.color = len >= max ? '#e74c3c' : 'var(--ink-muted)';
+  }
+
+  input.addEventListener('input', update);
+  update();
+}
+
+// Initialize
+setupCounter('site_name', 15);
+setupCounter('tagline', 50);
+setupCounter('hero_desc', 100);
+setupCounter('meta_title', 50);
+setupCounter('meta_desc', 100);
 </script>
 
 <?php require_once __DIR__ . '/footer.php'; ?>

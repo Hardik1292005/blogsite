@@ -702,3 +702,21 @@
   color: #e8e6e1;
   border-color: #4a4f5a;
 }
+
+/* ════════════════════════════════════════════════════════════════════
+   Newsletter — Insert Recent Post button hover (dark mode)
+════════════════════════════════════════════════════════════════════ */
+
+/* Base state: dark background + readable text */
+[data-theme="dark"] [onclick*="insertPost"] {
+  background: #1e2230 !important;
+  border-color: #32363f !important;
+  color: #c8c4bc !important;
+}
+
+/* Hover state: slightly lighter bg, green border, white text */
+[data-theme="dark"] [onclick*="insertPost"]:hover {
+  background: #252f3e !important;
+  border-color: #8fbc74 !important;
+  color: #e8e6e1 !important;
+}

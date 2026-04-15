@@ -127,22 +127,46 @@ $users = $conn->query("SELECT * FROM users WHERE $where ORDER BY created_at DESC
         <tr data-search="<?= strtolower(htmlspecialchars($u['name'] . ' ' . $u['email'] . ' ' . $u['role'] . ' ' . ($u['phone'] ?? ''))) ?>">
           <td>
             <div class="user-cell">
-              <div class="user-cell-avatar" style="background:<?= $u['is_blocked']?'#e74c3c':'var(--pistachio)' ?>">
-                <?php if($u['profile_image']): ?><img src="<?= UPLOADS_URL.$u['profile_image'] ?>" style="width:100%;height:100%;object-fit:cover"/><?php else: ?><?= strtoupper(substr($u['name'],0,1)) ?><?php endif; ?>
+              <div class="user-cell-avatar" style="background:<?= $u['is_blocked']?'#e74c3c':'var(--pistachio)' ?>;flex-shrink:0">
+                <?php if($u['profile_image']): ?>
+                  <img src="<?= UPLOADS_URL.$u['profile_image'] ?>" style="width:100%;height:100%;object-fit:cover"/>
+                <?php else: ?>
+                  <?= strtoupper(substr($u['name'],0,1)) ?>
+                <?php endif; ?>
               </div>
-              <div>
+              <div style="min-width:0;flex:1">
                 <?php
                   $is_author_role = in_array($u['role'], ['admin','editor','author']);
                   $profile_href   = $is_author_role
                     ? SITE_URL . '/author.php?id=' . $u['id']
                     : SITE_URL . '/subscriber-profile.php?id=' . $u['id'];
                 ?>
-                <a href="<?= $profile_href ?>" target="_self"
-                   style="font-weight:600;font-size:0.9rem;color:var(--ink);text-decoration:none;border-bottom:1px dashed var(--pistachio-dark)"
-                   title="View profile">
-                  <?= htmlspecialchars($u['name']) ?>
-                </a>
-                <?php if($u['id']===$_SESSION['user_id']): ?><span style="font-size:0.72rem;color:var(--pistachio-dark)"> (You)</span><?php endif; ?>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <a href="<?= $profile_href ?>" target="_self"
+                     style="font-weight:600;font-size:0.9rem;color:var(--ink);text-decoration:none;
+                            border-bottom:1px var(--pistachio-dark);white-space:nowrap"
+                     title="View profile">
+                    <?= htmlspecialchars($u['name']) ?>
+                  </a>
+                  <?php if($u['id']===$_SESSION['user_id']): ?>
+                    <span style="font-size:0.7rem;color:var(--pistachio-dark);font-weight:600">(You)</span>
+                  <?php endif; ?>
+                </div>
+                <?php if(!empty($u['username'])): ?>
+                <div style="margin-top:3px">
+                  <span style="display:inline-flex;align-items:center;gap:3px;
+                               background:var(--pistachio-pale);color:var(--pistachio-dark);
+                               font-size:0.72rem;font-weight:600;padding:2px 8px;
+                               border-radius:100px;letter-spacing:0.01em;
+                               border:1px solid var(--pistachio-light,#d4e8c8)">
+                    <span style="opacity:0.7;font-size:0.65rem">@</span><?= htmlspecialchars($u['username']) ?>
+                  </span>
+                </div>
+                <?php else: ?>
+                <div style="margin-top:3px">
+                  <span style="font-size:0.72rem;color:var(--ink-faint,#bbb);font-style:italic">no username</span>
+                </div>
+                <?php endif; ?>
               </div>
             </div>
           </td>

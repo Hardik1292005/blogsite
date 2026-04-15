@@ -17,11 +17,13 @@ $conn->query("CREATE TABLE IF NOT EXISTS activity_dismissed (
     UNIQUE KEY uq_user_item (user_id, item_key)
 )");
 
+// FIX: was UTC_TIMESTAMP() — now uses PHP date() which is always IST
+$now_ist  = date('Y-m-d H:i:s');
 $safe_key = $conn->real_escape_string($key);
 $conn->query("INSERT IGNORE INTO activity_dismissed (user_id, item_key, dismissed_at)
-    VALUES ($uid, '$safe_key', UTC_TIMESTAMP())");
+    VALUES ($uid, '$safe_key', '$now_ist')");
 
-// Keep only latest 200 dismissed records per user (cleanup old ones)
+// Keep only latest 200 dismissed records per user
 $conn->query("DELETE FROM activity_dismissed WHERE user_id=$uid AND id NOT IN (
     SELECT id FROM (SELECT id FROM activity_dismissed WHERE user_id=$uid ORDER BY dismissed_at DESC LIMIT 200) t
 )");

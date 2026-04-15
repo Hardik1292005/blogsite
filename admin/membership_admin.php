@@ -95,7 +95,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
 
     // ── Server-side validation ────────────────────────────────────────
     $v_errors = [];
-    if (empty(trim($_POST['plan_title'] ?? ''))) $v_errors[] = 'Plan Name is required.';
+     $raw_title    = trim($_POST['plan_title'] ?? '');
+    $raw_desc     = trim($_POST['plan_desc'] ?? '');
+    $raw_benefits = $_POST['benefits'] ?? '';
+    $benefit_lines = array_filter(explode("\n", $raw_benefits), fn($l) => trim($l) !== '');
+
+    if (empty($raw_title))         $v_errors[] = 'Plan Name is required.';
+    if (strlen($raw_title) > 30)   $v_errors[] = 'Plan Name must be 30 characters or less.';
+    if (strlen($raw_desc) > 200)   $v_errors[] = 'Description must be 200 characters or less.';
+    if (count($benefit_lines) > 10) $v_errors[] = 'Benefits cannot exceed 10 lines.';
+    foreach ($benefit_lines as $bl) {
+        if (strlen(trim($bl)) > 50) {
+            $v_errors[] = 'Each benefit line must be 50 characters or less.';
+            break;
+        }
+    }
     if ((float)($_POST['price'] ?? 0) < 1)       $v_errors[] = 'Monthly Price must be at least ₹1.';
     if (!$acc_upi && !$acc_card && !$acc_nb && !$acc_bank) $v_errors[] = 'Enable at least one Payment Method.';
     if ($acc_upi  && empty(trim($_POST['upi_id'] ?? '')))              $v_errors[] = 'UPI ID is required when UPI payment is enabled.';
@@ -103,7 +117,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
     if ($acc_card && empty(trim($_POST['razorpay_key_secret'] ?? ''))) $v_errors[] = 'Razorpay Key Secret is required for Card payments.';
     if ($acc_bank && empty(trim($_POST['bank_holder'] ?? '')))         $v_errors[] = 'Account Holder Name is required for Bank Transfer.';
     if ($acc_bank && empty(trim($_POST['bank_account'] ?? '')))        $v_errors[] = 'Account Number is required for Bank Transfer.';
-    if ($acc_bank && empty(trim($_POST['bank_ifsc'] ?? '')))           $v_errors[] = 'IFSC Code is required for Bank Transfer.';
+    if ($acc_bank && empty(trim($_POST['bank_ifsc'] ?? ''))) {
+        $v_errors[] = 'IFSC Code is required for Bank Transfer.';
+    } elseif ($acc_bank && !empty(trim($_POST['bank_ifsc'] ?? ''))) {
+        $ifsc_val = strtoupper(trim($_POST['bank_ifsc'] ?? ''));
+        if (!preg_match('/^[A-Z]{4}0[A-Z0-9]{6}$/', $ifsc_val))
+            $v_errors[] = 'Invalid IFSC Code format. Must be 4 letters + 0 + 6 alphanumeric (e.g. SBIN0001234).';
+    }
+    if ($acc_bank && !empty(trim($_POST['bank_account'] ?? ''))) {
+        $acct_val = trim($_POST['bank_account'] ?? '');
+        if (!preg_match('/^\d{9,18}$/', $acct_val))
+            $v_errors[] = 'Account Number must be 9–18 digits (numbers only).';
+    }
     if (!empty($v_errors)) { $error = implode(' &bull; ', $v_errors); goto skip_save; }
 
     // QR code upload — either file upload or cropped base64 data
@@ -212,7 +237,7 @@ $all_subs_q = $conn->query("
     FROM membership_subscriptions ms
     JOIN users u ON ms.subscriber_id = u.id
     WHERE ms.author_id = $uid
-    ORDER BY ms.created_at DESC
+    ORDER BY ms.created_at DESC, ms.id DESC
 ");
 $all_subs = [];
 while ($r = $all_subs_q->fetch_assoc()) $all_subs[] = $r;
@@ -228,8 +253,9 @@ foreach ($all_subs as $row) {
 $subscribers = array_values($latest_per_sub);
 
 // ── Correct earnings: sum ALL paid rows (active + cancelled + expired) ────────
-$active_count  = count(array_filter($subscribers, fn($s) => $s['status'] === 'active'));
-$pending_count = count(array_filter($all_subs,    fn($s) => $s['status'] === 'pending'));
+$active_count    = count(array_filter($subscribers, fn($s) => $s['status'] === 'active'));
+$pending_count   = count(array_filter($all_subs,    fn($s) => $s['status'] === 'pending'));
+$cancelled_count = count(array_filter($subscribers, fn($s) => in_array($s['status'], ['cancelled','expired'])));
 $total_earned  = array_sum(array_column(
     array_filter($all_subs, fn($s) => in_array($s['status'], ['active','cancelled','expired'])),
     'amount_paid'
@@ -277,6 +303,10 @@ require_once __DIR__ . '/header.php';
     <div class="stat-lbl">Pending Approvals</div>
   </div>
   <div class="stat-box">
+  <div class="stat-num" style="color:#dc2626"><?= $cancelled_count ?></div>
+  <div class="stat-lbl">Cancelled</div>
+</div>
+  <div class="stat-box">
     <div class="stat-num">₹<?= number_format($total_earned, 0) ?></div>
     <div class="stat-lbl">Earned This Period</div>
   </div>
@@ -309,10 +339,18 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
       <input type="hidden" name="action" value="save_plan">
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:20px">
-        <div class="form-group">
-          <label class="form-label">Plan Name / Title <span style="color:#e53e3e">*</span></label>
-          <input type="text" name="plan_title" id="f_plan_title" class="form-input" placeholder="e.g. Premium Member, Supporter"
-            value="<?= htmlspecialchars($plan['title'] ?? 'Premium Member') ?>">
+       <div class="form-group">
+          <label class="form-label" style="display:flex;align-items:center;justify-content:space-between">
+            <span>Plan Name / Title <span style="color:#e53e3e">*</span></span>
+            <span id="cnt_plan_title" style="font-size:0.76rem;font-weight:600;color:var(--ink-muted);font-family:var(--font-mono)">
+              <?= strlen($plan['title'] ?? 'Premium Member') ?>/30
+            </span>
+          </label>
+          <input type="text" name="plan_title" id="f_plan_title" class="form-input"
+            placeholder="e.g. Premium Member, Supporter"
+            maxlength="30"
+            value="<?= htmlspecialchars($plan['title'] ?? 'Premium Member') ?>"
+            oninput="liveCount(this,'cnt_plan_title',30)">
           <div class="field-error" id="err_plan_title"></div>
         </div>
         <div class="form-group">
@@ -326,16 +364,30 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
         </div>
       </div>
 
-      <div class="form-group" style="margin-bottom:20px">
-        <label class="form-label">Description <span style="font-weight:400;color:var(--ink-muted)">(shown to potential members)</span></label>
-        <textarea name="plan_desc" class="form-textarea" rows="3"
-          placeholder="Tell followers what they get by becoming a member..."><?= htmlspecialchars($plan['description'] ?? '') ?></textarea>
+        <div class="form-group" style="margin-bottom:20px">
+        <label class="form-label" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px">
+          <span>Description <span style="font-weight:400;color:var(--ink-muted)">(shown to potential members)</span></span>
+          <span id="cnt_desc" style="font-size:0.76rem;font-weight:600;color:var(--ink-muted);font-family:var(--font-mono)">
+            <?= strlen($plan['description'] ?? '') ?>/200
+          </span>
+        </label>
+        <textarea name="plan_desc" id="f_plan_desc" class="form-textarea" rows="3"
+          maxlength="200"
+          placeholder="Tell followers what they get by becoming a member..."
+          oninput="liveCount(this,'cnt_desc',200)"><?= htmlspecialchars($plan['description'] ?? '') ?></textarea>
+        <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:4px">Max 200 characters</div>
       </div>
-
       <div class="form-group" style="margin-bottom:20px">
-        <label class="form-label">Benefits <span style="font-weight:400;color:var(--ink-muted)">(one per line)</span></label>
-        <textarea name="benefits" class="form-textarea" rows="5"
-          placeholder="Access to exclusive posts&#10;Early access to new content&#10;Direct message support&#10;Monthly Q&amp;A session"><?= htmlspecialchars($plan['benefits'] ?? '') ?></textarea>
+        <label class="form-label" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px">
+          <span>Benefits <span style="font-weight:400;color:var(--ink-muted)">(one per line)</span></span>
+          <span id="cnt_benefits" style="font-size:0.76rem;font-weight:600;color:var(--ink-muted);font-family:var(--font-mono)">
+            <?= min(10, max(0, count(array_filter(explode("\n", trim($plan['benefits'] ?? '')))))) ?>/10 lines
+          </span>
+        </label>
+        <textarea name="benefits" id="f_benefits" class="form-textarea" rows="5"
+          placeholder="Access to exclusive posts&#10;Early access to new content&#10;Direct message support&#10;Monthly Q&amp;A session"
+          oninput="liveLineCount(this,'cnt_benefits',10)"><?= htmlspecialchars($plan['benefits'] ?? '') ?></textarea>
+        <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:4px">Max 10 benefits — one per line</div>
       </div>
 
       <!-- ══ Payment Methods ══════════════════════════════════════════ -->
@@ -583,34 +635,252 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
               </div>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+
+              <!-- Account Holder Name -->
               <div>
-                <label style="font-size:0.78rem;font-weight:600;color:var(--ink-muted);display:block;margin-bottom:5px">Account Holder Name</label>
-                <input type="text" name="bank_holder" placeholder="Full name on account"
+                <label style="font-size:0.78rem;font-weight:600;color:var(--ink-muted);display:block;margin-bottom:5px">Account Holder Name <span style="color:#e74c3c">*</span></label>
+                <input type="text" name="bank_holder" id="f_bank_holder"
+                  placeholder="Full name on account"
                   value="<?= htmlspecialchars($plan['bank_holder'] ?? '') ?>"
-                  style="width:100%;border:1.5px solid var(--border);border-radius:9px;padding:9px 13px;font-size:0.88rem;outline:none;font-family:inherit;color:var(--ink);background:var(--pm-input-bg,#fafafa)">
+                  style="width:100%;border:1.5px solid var(--border);border-radius:9px;padding:9px 13px;font-size:0.88rem;outline:none;font-family:inherit;color:var(--ink);background:var(--pm-input-bg,#fafafa);transition:border-color .15s">
+                <div id="err_bank_holder" style="color:#e53e3e;font-size:0.75rem;margin-top:4px;display:none"></div>
               </div>
+
+              <!-- Account Number -->
               <div>
-                <label style="font-size:0.78rem;font-weight:600;color:var(--ink-muted);display:block;margin-bottom:5px">Account Number</label>
-                <input type="text" name="bank_account" placeholder="XXXXXXXXXXXX"
+                <label style="font-size:0.78rem;font-weight:600;color:var(--ink-muted);display:block;margin-bottom:5px">
+                  Account Number <span style="color:#e74c3c">*</span>
+                  <span id="cnt_bank_acct" style="float:right;font-weight:600;font-family:monospace;font-size:0.72rem;color:var(--ink-muted)">0/18</span>
+                </label>
+                <input type="text" name="bank_account" id="f_bank_account"
+                  placeholder="9 – 18 digit account number"
                   value="<?= htmlspecialchars($plan['bank_account'] ?? '') ?>"
-                  style="width:100%;border:1.5px solid var(--border);border-radius:9px;padding:9px 13px;font-size:0.88rem;outline:none;font-family:monospace;color:var(--ink);background:var(--pm-input-bg,#fafafa)">
+                  maxlength="18" inputmode="numeric"
+                  oninput="bankAcctInput(this)"
+                  style="width:100%;border:1.5px solid var(--border);border-radius:9px;padding:9px 13px;font-size:0.88rem;outline:none;font-family:monospace;color:var(--ink);background:var(--pm-input-bg,#fafafa);transition:border-color .15s;letter-spacing:0.06em">
+                <div id="err_bank_account" style="color:#e53e3e;font-size:0.75rem;margin-top:4px;display:none"></div>
+                <div style="font-size:0.72rem;color:var(--ink-muted);margin-top:3px">Numbers only · 9 to 18 digits</div>
               </div>
+
+              <!-- IFSC Code -->
               <div>
-                <label style="font-size:0.78rem;font-weight:600;color:var(--ink-muted);display:block;margin-bottom:5px">IFSC Code</label>
-                <input type="text" name="bank_ifsc" placeholder="SBIN0001234"
+                <label style="font-size:0.78rem;font-weight:600;color:var(--ink-muted);display:block;margin-bottom:5px">
+                  IFSC Code <span style="color:#e74c3c">*</span>
+                  <span id="cnt_bank_ifsc" style="float:right;font-weight:600;font-family:monospace;font-size:0.72rem;color:var(--ink-muted)"><?= strlen($plan['bank_ifsc'] ?? '') ?>/11</span>
+                </label>
+                <input type="text" name="bank_ifsc" id="f_bank_ifsc"
+                  placeholder="e.g. SBIN0001234"
                   value="<?= htmlspecialchars($plan['bank_ifsc'] ?? '') ?>"
-                  oninput="this.value=this.value.toUpperCase()"
-                  style="width:100%;border:1.5px solid var(--border);border-radius:9px;padding:9px 13px;font-size:0.88rem;outline:none;font-family:monospace;color:var(--ink);background:var(--pm-input-bg,#fafafa)">
+                  maxlength="11"
+                  oninput="bankIfscInput(this)"
+                  style="width:100%;border:1.5px solid var(--border);border-radius:9px;padding:9px 13px;font-size:0.88rem;outline:none;font-family:monospace;color:var(--ink);background:var(--pm-input-bg,#fafafa);transition:border-color .15s;text-transform:uppercase;letter-spacing:0.08em">
+                <div id="err_bank_ifsc" style="color:#e53e3e;font-size:0.75rem;margin-top:4px;display:none"></div>
+                <div style="font-size:0.72rem;color:var(--ink-muted);margin-top:3px">11 chars · 4 letters + 0 + 6 alphanumeric (e.g. SBIN0001234)</div>
               </div>
+
+              <!-- Bank Name — full Indian bank dropdown -->
               <div>
-                <label style="font-size:0.78rem;font-weight:600;color:var(--ink-muted);display:block;margin-bottom:5px">Bank Name</label>
-                <input type="text" name="bank_name" placeholder="e.g. State Bank of India"
-                  value="<?= htmlspecialchars($plan['bank_name'] ?? '') ?>"
-                  style="width:100%;border:1.5px solid var(--border);border-radius:9px;padding:9px 13px;font-size:0.88rem;outline:none;font-family:inherit;color:var(--ink);background:var(--pm-input-bg,#fafafa)">
+                <label style="font-size:0.78rem;font-weight:600;color:var(--ink-muted);display:block;margin-bottom:5px">Bank Name <span style="color:#e74c3c">*</span></label>
+                <select name="bank_name" id="f_bank_name"
+                  style="width:100%;border:1.5px solid var(--border);border-radius:9px;padding:9px 13px;font-size:0.88rem;outline:none;font-family:inherit;color:var(--ink);background:var(--pm-input-bg,#fafafa);cursor:pointer;transition:border-color .15s;appearance:none;-webkit-appearance:none;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E\");background-repeat:no-repeat;background-position:right 12px center;padding-right:36px">
+                  <option value="">— Select your bank —</option>
+                  <?php
+                  $indian_banks = [
+                    // Public Sector Banks
+                    'Bank of Baroda','Bank of India','Bank of Maharashtra',
+                    'Canara Bank','Central Bank of India','Indian Bank',
+                    'Indian Overseas Bank','Punjab & Sind Bank',
+                    'Punjab National Bank','State Bank of India',
+                    'UCO Bank','Union Bank of India',
+                    // Private Sector Banks
+                    'Axis Bank','Bandhan Bank','City Union Bank',
+                    'CSB Bank (Catholic Syrian Bank)','DCB Bank',
+                    'Dhanlaxmi Bank','Federal Bank','HDFC Bank',
+                    'ICICI Bank','IDBI Bank','IDFC First Bank',
+                    'IndusInd Bank','Jammu & Kashmir Bank','Karnataka Bank',
+                    'Karur Vysya Bank','Kotak Mahindra Bank','Lakshmi Vilas Bank',
+                    'Nainital Bank','RBL Bank','South Indian Bank',
+                    'Tamilnad Mercantile Bank','YES Bank',
+                    // Small Finance Banks
+                    'AU Small Finance Bank','Capital Small Finance Bank',
+                    'Equitas Small Finance Bank','ESAF Small Finance Bank',
+                    'Fincare Small Finance Bank','Jana Small Finance Bank',
+                    'North East Small Finance Bank','Shivalik Small Finance Bank',
+                    'Suryoday Small Finance Bank','Ujjivan Small Finance Bank',
+                    'Unity Small Finance Bank','Utkarsh Small Finance Bank',
+                    // Payment Banks
+                    'Airtel Payments Bank','India Post Payments Bank',
+                    'Fino Payments Bank','Jio Payments Bank',
+                    'NSDL Payments Bank','Paytm Payments Bank',
+                    // Regional Rural Banks
+                    'Andhra Pradesh Grameena Vikas Bank','Andhra Pragathi Grameena Bank',
+                    'Arunachal Pradesh Rural Bank','Aryavart Bank',
+                    'Assam Gramin Vikash Bank','Bangiya Gramin Vikas Bank',
+                    'Baroda Gujarat Gramin Bank','Baroda Rajasthan Kshetriya Gramin Bank',
+                    'Baroda UP Bank','Chaitanya Godavari Grameena Bank',
+                    'Chhattisgarh Rajya Gramin Bank','Dakshin Bihar Gramin Bank',
+                    'Ellaquai Dehati Bank','Himachal Pradesh Gramin Bank',
+                    'J&K Grameen Bank','Jharkhand Rajya Gramin Bank',
+                    'Karnataka Gramin Bank','Karnataka Vikas Grameena Bank',
+                    'Kaveri Grameena Bank','Kerala Gramin Bank',
+                    'Madhya Pradesh Gramin Bank','Madhyanchal Gramin Bank',
+                    'Maharashtra Gramin Bank','Manipur Rural Bank',
+                    'Meghalaya Rural Bank','Mizoram Rural Bank',
+                    'Nagaland Rural Bank','Narmada Jhabua Gramin Bank',
+                    'Odisha Gramya Bank','Paschim Banga Gramin Bank',
+                    'Prathama UP Gramin Bank','Puduvai Bharathiar Grama Bank',
+                    'Punjab Gramin Bank','Rajasthan Marudhara Gramin Bank',
+                    'Saptagiri Grameena Bank','Sarva Haryana Gramin Bank',
+                    'Saurashtra Gramin Bank','Sutlej Gramin Bank',
+                    'Telangana Grameena Bank','Tripura Gramin Bank',
+                    'Utkal Grameen Bank','Uttar Bihar Gramin Bank',
+                    'Uttarakhand Gramin Bank','Uttarbanga Kshetriya Gramin Bank',
+                    'Vidharbha Konkan Gramin Bank',
+                    // Co-operative Banks
+                    'Abhyudaya Co-operative Bank','Ahmedabad District Co-operative Bank',
+                    'Bassein Catholic Co-operative Bank','Bombay Mercantile Co-operative Bank',
+                    'Citizen Credit Co-operative Bank','Cosmos Co-operative Bank',
+                    'Delhi State Co-operative Bank','Gujarat State Co-operative Bank',
+                    'Janata Co-operative Bank','Kalyan Janata Co-operative Bank',
+                    'Karnataka State Co-operative Apex Bank','Kerala State Co-operative Bank',
+                    'Mahanagar Co-operative Bank','Maharashtra State Co-operative Bank',
+                    'Model Co-operative Bank','NKGSB Co-operative Bank',
+                    'Punjab & Maharashtra Co-operative Bank','Rajkot Nagrik Sahakari Bank',
+                    'Saraswat Co-operative Bank','Shamrao Vithal Co-operative Bank',
+                    'Surat National Co-operative Bank','The Akola Urban Co-operative Bank',
+                    'The Karad Urban Co-operative Bank','The Nasik Merchants Co-operative Bank',
+                    'The Surat People Co-operative Bank','Zoroastrian Co-operative Bank',
+                    // Foreign Banks (India)
+                    'ABN AMRO Bank','American Express Bank',
+                    'Bank of America','Bank of Bahrain and Kuwait',
+                    'Bank of Ceylon','Bank of Nova Scotia',
+                    'Barclays Bank','BNP Paribas',
+                    'Citibank','DBS Bank India',
+                    'Deutsche Bank','Emirates NBD',
+                    'First Abu Dhabi Bank','HSBC India',
+                    'JP Morgan Chase Bank','Mashreq Bank',
+                    'Mizuho Bank','MUFG Bank',
+                    'Qatar National Bank','Royal Bank of Scotland',
+                    'Shinhan Bank','Societe Generale',
+                    'Standard Chartered Bank India',
+                    'Sumitomo Mitsui Banking Corporation',
+                    'United Overseas Bank','Westpac Banking Corporation',
+                    // Others
+                    'ECGC (Export Credit Guarantee Corporation)','EXIM Bank',
+                    'NABARD','NHB (National Housing Bank)',
+                    'SIDBI','Other',
+                  ];
+                  sort($indian_banks);
+                  $saved_bank = $plan['bank_name'] ?? '';
+                  foreach ($indian_banks as $bank):
+                  ?>
+                  <option value="<?= htmlspecialchars($bank) ?>" <?= $saved_bank === $bank ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($bank) ?>
+                  </option>
+                  <?php endforeach; ?>
+                </select>
+                <div id="err_bank_name" style="color:#e53e3e;font-size:0.75rem;margin-top:4px;display:none"></div>
               </div>
-            </div>
+
+            </div><!-- /grid -->
           </div>
         </div>
+
+        <script>
+        // ── Account Number: digits only, 9–18 chars ──────────────────────────
+        function bankAcctInput(el) {
+          // Strip non-digits
+          el.value = el.value.replace(/\D/g, '').slice(0, 18);
+          var len = el.value.length;
+          var cnt = document.getElementById('cnt_bank_acct');
+          var err = document.getElementById('err_bank_account');
+          if (cnt) cnt.textContent = len + '/18';
+          if (len === 0) {
+            setBankField(el, err, '', '');
+          } else if (len < 9) {
+            setBankField(el, err, 'error', 'Account number must be at least 9 digits.');
+          } else {
+            setBankField(el, err, 'ok', '');
+          }
+        }
+
+        // ── IFSC Code: 4 letters + 0 + 6 alphanumeric, total 11 ─────────────
+        function bankIfscInput(el) {
+          // Uppercase, strip invalid chars (only A-Z, 0-9)
+          el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11);
+          var val = el.value;
+          var len = val.length;
+          var cnt = document.getElementById('cnt_bank_ifsc');
+          var err = document.getElementById('err_bank_ifsc');
+          if (cnt) cnt.textContent = len + '/11';
+          if (len === 0) {
+            setBankField(el, err, '', '');
+          } else if (len < 11) {
+            setBankField(el, err, 'warn', 'IFSC must be exactly 11 characters.');
+          } else if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(val)) {
+            setBankField(el, err, 'error', 'Invalid IFSC format. Must be 4 letters + 0 + 6 alphanumeric (e.g. SBIN0001234).');
+          } else {
+            setBankField(el, err, 'ok', '');
+          }
+        }
+
+        // ── Field state helper ────────────────────────────────────────────────
+        function setBankField(input, errEl, state, msg) {
+          if (!input) return;
+          if (state === 'error') {
+            input.style.borderColor = '#e53e3e';
+            input.style.boxShadow   = '0 0 0 3px rgba(229,62,62,0.12)';
+          } else if (state === 'warn') {
+            input.style.borderColor = '#d97706';
+            input.style.boxShadow   = '0 0 0 3px rgba(217,119,6,0.12)';
+          } else if (state === 'ok') {
+            input.style.borderColor = '#16a34a';
+            input.style.boxShadow   = '0 0 0 3px rgba(22,163,74,0.12)';
+          } else {
+            input.style.borderColor = 'var(--border)';
+            input.style.boxShadow   = 'none';
+          }
+          if (errEl) {
+            errEl.textContent = msg;
+            errEl.style.display = msg ? 'block' : 'none';
+          }
+        }
+
+        // ── Init counters on page load ────────────────────────────────────────
+        (function() {
+          var acct = document.getElementById('f_bank_account');
+          var ifsc = document.getElementById('f_bank_ifsc');
+          if (acct && acct.value) bankAcctInput(acct);
+          if (ifsc && ifsc.value) bankIfscInput(ifsc);
+
+          // Trigger counter display even without validation
+          var cntAcct = document.getElementById('cnt_bank_acct');
+          if (acct && cntAcct) cntAcct.textContent = acct.value.length + '/18';
+        })();
+
+        // ── Keypress guard for account number (no letters/symbols) ───────────
+        document.getElementById('f_bank_account').addEventListener('keypress', function(e) {
+          if (!/\d/.test(e.key) && !e.ctrlKey && !e.metaKey) e.preventDefault();
+        });
+
+        // ── Paste guard for account number ────────────────────────────────────
+        document.getElementById('f_bank_account').addEventListener('paste', function(e) {
+          e.preventDefault();
+          var pasted = (e.clipboardData || window.clipboardData).getData('text');
+          var digits = pasted.replace(/\D/g, '').slice(0, 18);
+          this.value = digits;
+          bankAcctInput(this);
+        });
+
+        // ── Paste guard for IFSC ──────────────────────────────────────────────
+        document.getElementById('f_bank_ifsc').addEventListener('paste', function(e) {
+          e.preventDefault();
+          var pasted = (e.clipboardData || window.clipboardData).getData('text');
+          var clean  = pasted.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11);
+          this.value = clean;
+          bankIfscInput(this);
+        });
+        </script>
 
       </div><!-- /Payment Methods -->
 
@@ -824,6 +1094,105 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
         var el = document.getElementById(id);
         el.type = el.type === 'password' ? 'text' : 'password';
       }
+
+      // ── Benefits textarea: block typing past 50 chars on the current line ────
+(function() {
+  var ta = document.getElementById('f_benefits');
+  if (!ta) return;
+
+  ta.addEventListener('keydown', function(e) {
+    // Always allow control keys: Backspace, Delete, Arrows, Home, End, Tab, Enter
+    var allowedKeys = [
+      'Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown',
+      'Home','End','Tab','Enter','Escape'
+    ];
+    if (allowedKeys.indexOf(e.key) !== -1) return;
+    // Allow Ctrl/Cmd combos (select all, copy, paste, undo etc.)
+    if (e.ctrlKey || e.metaKey) return;
+
+    // Find the current line
+    var val   = ta.value;
+    var caret = ta.selectionStart;
+    var lineStart = val.lastIndexOf('\n', caret - 1) + 1;
+    var lineEnd   = val.indexOf('\n', caret);
+    if (lineEnd === -1) lineEnd = val.length;
+    var currentLineLen = lineEnd - lineStart;
+
+    // Block if current line already has 50 characters
+    if (currentLineLen >= 50) {
+      e.preventDefault();
+    }
+  });
+
+  // Also catch paste — clamp each pasted line to 50 chars
+  ta.addEventListener('paste', function(e) {
+    e.preventDefault();
+    var pasted = (e.clipboardData || window.clipboardData).getData('text');
+    var lines  = ta.value.split('\n');
+    var maxLines = 10;
+
+    // Split pasted text into lines, clamp each to 50 chars
+    var pastedLines = pasted.split('\n').map(function(l) {
+      return l.substring(0, 50);
+    });
+
+    // Insert at cursor
+    var start = ta.selectionStart;
+    var end   = ta.selectionEnd;
+    var before = ta.value.substring(0, start);
+    var after  = ta.value.substring(end);
+    var merged = (before + pastedLines.join('\n') + after).split('\n');
+
+    // Clamp merged lines: max 10 lines, each max 50 chars
+    merged = merged.slice(0, maxLines).map(function(l) {
+      return l.substring(0, 50);
+    });
+
+    ta.value = merged.join('\n');
+    // Move cursor to end of pasted content
+    var newPos = (before + pastedLines.join('\n')).length;
+    ta.setSelectionRange(newPos, newPos);
+    liveLineCount(ta, 'cnt_benefits', 10);
+  });
+})();
+
+      // ── Live character / line counters ───────────────────────────────────────
+function liveCount(el, cntId, max) {
+  var len = el.value.length;
+  var cnt = document.getElementById(cntId);
+  if (!cnt) return;
+  cnt.textContent = len + '/' + max;
+  cnt.style.color = len >= max ? '#e53e3e' : len >= max * 0.85 ? '#e65100' : 'var(--ink-muted)';
+  cnt.style.fontWeight = len >= max ? '800' : '600';
+}
+
+function liveLineCount(el, cntId, max) {
+  var lines = el.value === '' ? [] : el.value.split('\n');
+
+  // Enforce max lines
+  if (lines.length > max) {
+    el.value = lines.slice(0, max).join('\n');
+    lines = lines.slice(0, max);
+  }
+
+  // Enforce max 50 chars per line — trim silently
+  var clamped = lines.map(function(l) {
+    return l.length > 50 ? l.substring(0, 50) : l;
+  });
+  if (clamped.join('\n') !== lines.join('\n')) {
+    var pos = el.selectionStart;
+    el.value = clamped.join('\n');
+    el.setSelectionRange(pos, pos);
+    lines = clamped;
+  }
+
+  var nonEmpty = lines.filter(function(l){ return l.trim() !== ''; }).length;
+  var cnt = document.getElementById(cntId);
+  if (!cnt) return;
+  cnt.textContent = nonEmpty + '/' + max + ' lines';
+  cnt.style.color = nonEmpty >= max ? '#e53e3e' : nonEmpty >= max * 0.8 ? '#e65100' : 'var(--ink-muted)';
+  cnt.style.fontWeight = nonEmpty >= max ? '800' : '600';
+}
       </script>
 
       <!-- ── QR Editor Modal ──────────────────────────────────────── -->
@@ -1348,6 +1717,17 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
   <div class="admin-card-header">
     <div class="admin-card-title">👥 Members & Pending Requests</div>
   </div>
+  <!-- Search bar -->
+  <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px">
+    <div style="position:relative;flex:1">
+      <i class="fa-solid fa-magnifying-glass" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--ink-muted);font-size:0.85rem;pointer-events:none"></i>
+      <input type="text" id="memSearch" class="search-input"
+             placeholder="Search members by name, email, status or payment ref..."
+             style="width:100%;padding-left:36px;font-size:0.88rem"
+             autocomplete="off" />
+    </div>
+    <span id="memSearchCount" style="font-size:0.82rem;color:var(--ink-muted);white-space:nowrap"></span>
+  </div>
   <div class="admin-card-body" style="padding:0">
     <?php if (empty($subscribers)): ?>
     <div style="text-align:center;padding:60px;color:var(--ink-muted)">
@@ -1357,8 +1737,74 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
     </div>
     <?php else: ?>
     <div style="padding:0 20px">
-      <?php foreach ($subscribers as $sub): ?>
-      <div class="member-row">
+      <?php
+$active_subs    = array_filter($subscribers, fn($s) => in_array($s['status'], ['active','pending']));
+$cancelled_subs = array_filter($subscribers, fn($s) => in_array($s['status'], ['cancelled','expired']));
+?>
+
+<?php if (empty($active_subs) && empty($cancelled_subs)): ?>
+<div style="text-align:center;padding:60px;color:var(--ink-muted)">
+  <div style="font-size:3rem;margin-bottom:12px">👥</div>
+  <div style="font-weight:600">No members yet</div>
+  <div style="font-size:0.88rem;margin-top:4px">Activate your plan so followers can subscribe</div>
+</div>
+<?php else: ?>
+
+<!-- Cancelled members -->
+<?php if (!empty($cancelled_subs)): ?>
+<div style="padding:16px 20px 0;border-top:1px solid var(--border);margin-top:8px">
+  <div style="font-size:0.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#dc2626;margin-bottom:12px;display:flex;align-items:center;gap:8px">
+    <i class="fa-solid fa-ban"></i> Cancelled Members (<?= count($cancelled_subs) ?>)
+  </div>
+  <?php foreach ($cancelled_subs as $sub): ?>
+  <div class="member-row" style="opacity:0.72" data-member="<?= htmlspecialchars(strtolower(
+        ($sub['sub_name'] ?? '') . ' ' .
+        ($sub['sub_email'] ?? '') . ' ' .
+        ($sub['status'] ?? 'cancelled') . ' ' .
+        ($sub['payment_ref'] ?? '')
+  )) ?>">
+    <div class="member-avatar" style="background:#f3f4f6;color:#6b7280">
+      <?php if ($sub['sub_img']): ?>
+        <img src="<?= UPLOADS_URL . htmlspecialchars($sub['sub_img']) ?>" style="width:100%;height:100%;object-fit:cover">
+      <?php else: ?>
+        <?= strtoupper(substr($sub['sub_name'] ?? 'U', 0, 1)) ?>
+      <?php endif; ?>
+    </div>
+    <div style="flex:1;min-width:0">
+      <div style="font-weight:600;font-size:0.95rem"><?= htmlspecialchars($sub['sub_name']) ?></div>
+      <div style="font-size:0.82rem;color:var(--ink-muted)"><?= htmlspecialchars($sub['sub_email']) ?></div>
+      <?php if ($sub['payment_ref']): ?>
+      <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:2px">
+        Ref: <code style="background:var(--cream);color:var(--ink);padding:1px 6px;border-radius:4px"><?= htmlspecialchars($sub['payment_ref']) ?></code>
+      </div>
+      <?php endif; ?>
+    </div>
+    <div style="text-align:right;flex-shrink:0">
+      <span class="status-badge status-cancelled">Cancelled</span>
+      <div style="font-size:0.78rem;color:var(--ink-muted);margin-top:4px">
+        ₹<?= number_format($sub['amount_paid'],0) ?> · <?= timeAgo($sub['created_at']) ?>
+      </div>
+      <?php if ($sub['expires_at']): ?>
+      <div style="font-size:0.75rem;color:#dc2626;margin-top:2px">Cancelled <?= date('M j, Y', strtotime($sub['expires_at'])) ?></div>
+      <?php endif; ?>
+    </div>
+  </div>
+  <?php endforeach; ?>
+</div>
+<?php endif; ?>
+
+<?php endif; ?>
+
+<?php if (!empty($active_subs)): ?>
+<div style="padding:0 20px">
+  <?php foreach ($active_subs as $sub): ?>
+      <div class="member-row" data-member="<?= htmlspecialchars(strtolower(
+            ($sub['sub_name'] ?? '') . ' ' .
+            ($sub['sub_email'] ?? '') . ' ' .
+            ($sub['status'] ?? '') . ' ' .
+            ($sub['payment_ref'] ?? '') . ' ' .
+            ($sub['payment_method'] ?? '')
+      )) ?>">
         <div class="member-avatar">
           <?php if ($sub['sub_img']): ?>
             <img src="<?= UPLOADS_URL . htmlspecialchars($sub['sub_img']) ?>" style="width:100%;height:100%;object-fit:cover">
@@ -1411,8 +1857,32 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
       <?php endforeach; ?>
     </div>
     <?php endif; ?>
+    <?php endif; ?>
   </div>
 </div>
+
+<script>
+// ── Live Member Search (filters member rows) ────────────────────────────────
+(function(){
+  var input   = document.getElementById('memSearch');
+  var countEl = document.getElementById('memSearchCount');
+  if (!input) return;
+
+  input.addEventListener('input', function(){
+    var q = input.value.trim().toLowerCase();
+    var rows = document.querySelectorAll('.member-row[data-member]');
+    var visible = 0;
+    rows.forEach(function(r){
+      var hay = r.getAttribute('data-member') || '';
+      var match = !q || hay.indexOf(q) !== -1;
+      r.style.display = match ? '' : 'none';
+      if (match) visible++;
+    });
+    if (q) countEl.textContent = visible + ' result' + (visible !== 1 ? 's' : '') + ' found';
+    else countEl.textContent = '';
+  });
+})();
+</script>
 
 <!-- ══ Payment History ═══════════════════════════════════════════════════════ -->
 <?php elseif ($tab === 'history'): ?>
@@ -1420,6 +1890,17 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
   <div class="admin-card-header">
     <div class="admin-card-title">📋 Full Payment History</div>
     <div style="font-size:0.82rem;color:var(--ink-muted)">All payments ever received — cancelled payments are non-refundable and kept in your earnings</div>
+  </div>
+  <!-- Search bar -->
+  <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px">
+    <div style="position:relative;flex:1">
+      <i class="fa-solid fa-magnifying-glass" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--ink-muted);font-size:0.85rem;pointer-events:none"></i>
+      <input type="text" id="histSearch" class="search-input"
+             placeholder="Search member, email, ref, method or status..."
+             style="width:100%;padding-left:36px;font-size:0.88rem"
+             autocomplete="off" />
+    </div>
+    <span id="histSearchCount" style="font-size:0.82rem;color:var(--ink-muted);white-space:nowrap"></span>
   </div>
   <div class="admin-card-body" style="padding:0">
     <?php if (empty($all_subs)): ?>
@@ -1440,9 +1921,15 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
           <th>Expires / Cancelled</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="histTableBody">
         <?php foreach ($all_subs as $row): ?>
-        <tr>
+        <tr data-hist="<?= htmlspecialchars(strtolower(
+            ($row['sub_name'] ?? '') . ' ' .
+            ($row['sub_email'] ?? '') . ' ' .
+            ($row['payment_ref'] ?? '') . ' ' .
+            ($row['payment_method'] ?? '') . ' ' .
+            ($row['status'] ?? '')
+        )) ?>">
           <td>
             <div style="font-weight:600;font-size:0.9rem"><?= htmlspecialchars($row['sub_name']) ?></div>
             <div style="font-size:0.78rem;color:var(--ink-muted)"><?= htmlspecialchars($row['sub_email']) ?></div>
@@ -1462,18 +1949,53 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
             <div style="font-size:0.72rem;color:#e65100;margin-top:3px">Non-refundable ✓</div>
             <?php endif; ?>
           </td>
-          <td style="font-size:0.82rem;color:var(--ink-muted)"><?= date('M j, Y', strtotime($row['created_at'])) ?></td>
-          <td style="font-size:0.8rem;color:var(--ink-muted)">
-            <?php if ($row['status'] === 'active' && $row['expires_at']): ?>
-            <span style="color:#16a34a">Expires <?= date('M j, Y', strtotime($row['expires_at'])) ?></span>
-            <?php elseif ($row['status'] === 'cancelled' && $row['expires_at']): ?>
-            <span style="color:#e65100">Cancelled <?= date('M j, Y', strtotime($row['expires_at'])) ?></span>
-            <?php else: ?>—<?php endif; ?>
-          </td>
+          <!-- Created — three states:
+           1. status='scheduled' + scheduled_at set  → orange "Publishes on" (pending)
+           2. status='published' + scheduled_at set  → muted "Scheduled" label (auto-published)
+           3. scheduled_at is NULL                   → plain created_at (normal publish/draft)
+      -->
+      <?php
+        $ep_has_scheduled   = !empty($ep['scheduled_at']);
+        $ep_still_scheduled = ($ep['status'] === 'scheduled' && $ep_has_scheduled);
+        $ep_auto_published  = ($ep['status'] === 'published'  && $ep_has_scheduled);
+        $ep_display_ts      = $ep_has_scheduled
+            ? strtotime($ep['scheduled_at'])
+            : ($ep_created ? strtotime($ep_created) : null);
+      ?>
+      <td style="font-size:0.82rem;white-space:nowrap">
+        <?php if ($ep_still_scheduled): ?>
+          <div style="font-size:0.65rem;font-weight:700;color:#e65100;text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px">
+            <i class="fa-regular fa-clock" style="margin-right:2px"></i> Publishes on
+          </div>
+          <?php if ($ep_display_ts): ?>
+          <span style="font-weight:600;color:#e65100"><?= date('M j, Y', $ep_display_ts) ?></span>
+          <div style="font-size:0.72rem;color:#e65100"><?= date('h:i A', $ep_display_ts) ?></div>
+          <?php endif; ?>
+        <?php elseif ($ep_auto_published): ?>
+          <div style="font-size:0.65rem;font-weight:600;color:var(--ink-faint);text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px">
+            <i class="fa-regular fa-clock" style="margin-right:2px"></i> Scheduled
+          </div>
+          <?php if ($ep_display_ts): ?>
+          <span style="color:var(--ink-muted)"><?= date('M j, Y', $ep_display_ts) ?></span>
+          <div style="font-size:0.72rem;color:var(--ink-faint)"><?= date('h:i A', $ep_display_ts) ?></div>
+          <?php endif; ?>
+        <?php else: ?>
+          <?php if ($ep_display_ts): ?>
+          <span style="color:var(--ink-muted)"><?= date('M j, Y', $ep_display_ts) ?></span>
+          <div style="font-size:0.72rem;color:var(--ink-faint)"><?= date('h:i A', $ep_display_ts) ?></div>
+          <?php else: ?>
+          <span style="color:var(--ink-faint)">—</span>
+          <?php endif; ?>
+        <?php endif; ?>
+      </td>
         </tr>
         <?php endforeach; ?>
       </tbody>
     </table>
+    <div id="histNoResults" style="display:none;text-align:center;padding:48px;color:var(--ink-muted)">
+      <div style="font-size:2rem;margin-bottom:8px">📋</div>
+      <div style="font-weight:600">No payments match your search</div>
+    </div>
     <div style="padding:14px 20px;background:#f9fafb;border-top:1px solid var(--border);display:flex;justify-content:flex-end;align-items:center;gap:12px">
       <span style="font-size:0.85rem;color:var(--ink-muted)">Total lifetime earnings:</span>
       <span style="font-size:1.1rem;font-weight:800;color:#16a34a">₹<?= number_format($total_earned, 0) ?></span>
@@ -1489,26 +2011,121 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
     <div class="admin-card-title">🔒 Members-Only Posts</div>
     <a href="<?= SITE_URL ?>/admin/create-post.php" class="btn btn-primary btn-sm">+ New Exclusive Post</a>
   </div>
+  <!-- Search bar -->
+  <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px">
+    <div style="position:relative;flex:1">
+      <i class="fa-solid fa-magnifying-glass" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--ink-muted);font-size:0.85rem;pointer-events:none"></i>
+      <input type="text" id="postSearch" class="search-input"
+             placeholder="Search exclusive posts by title or status..."
+             style="width:100%;padding-left:36px;font-size:0.88rem"
+             autocomplete="off" />
+    </div>
+    <span id="postSearchCount" style="font-size:0.82rem;color:var(--ink-muted);white-space:nowrap"></span>
+  </div>
   <div style="overflow-x:auto">
     <table class="admin-table">
-      <thead><tr><th>Title</th><th>Status</th><th>Views</th><th>Date</th><th>Edit</th></tr></thead>
-      <tbody>
-        <?php
-        $ep_q = $conn->query("SELECT id,title,status,views,created_at FROM posts WHERE author_id=$uid AND is_members_only=1 ORDER BY created_at DESC");
-        $ep_count = 0;
-        if ($ep_q) while ($ep = $ep_q->fetch_assoc()):
-        $ep_count++;
-        ?>
-        <tr>
-          <td style="font-weight:600">
-            <span style="color:#d97706;margin-right:6px">🔒</span><?= htmlspecialchars($ep['title']) ?>
-          </td>
-          <td><span class="status-badge <?= $ep['status']==='published'?'status-active':'status-pending' ?>"><?= ucfirst($ep['status']) ?></span></td>
-          <td><?= number_format($ep['views']) ?></td>
-          <td style="font-size:0.82rem;color:var(--ink-muted)"><?= date('M j, Y', strtotime($ep['created_at'])) ?></td>
-          <td><a href="create-post.php?edit=<?= $ep['id'] ?>" class="action-link"><i class="fa-solid fa-pen"></i></a></td>
-        </tr>
-        <?php endwhile; ?>
+  <thead>
+    <tr>
+      <th>Title</th>
+      <th>Status</th>
+      <th style="text-align:right">Views</th>
+      <th>Created</th>
+      <th>Updated</th>
+      <th>Edit</th>
+    </tr>
+  </thead>
+  <tbody id="postTableBody">
+    <?php
+    $ep_q = $conn->query("SELECT id,slug,title,status,views,created_at,updated_at,scheduled_at FROM posts WHERE author_id=$uid AND is_members_only=1 ORDER BY created_at DESC");
+    $ep_count = 0;
+    if ($ep_q) while ($ep = $ep_q->fetch_assoc()):
+      $ep_count++;
+      $ep_created  = $ep['created_at'] ?? '';
+      $ep_updated  = $ep['updated_at'] ?? '';
+      $was_updated = $ep_updated
+                     && $ep_updated !== $ep_created
+                     && strtotime($ep_updated) > strtotime($ep_created) + 60;
+ 
+      // ── Created column logic (mirrors posts.php) ─────────────────────────
+      // $ep_is_scheduled  : still pending its scheduled time
+      // $ep_was_scheduled : had a scheduled_at but is now published
+      //                     → show scheduled_at as "Published on"
+      $ep_is_scheduled  = ($ep['status'] === 'scheduled' && !empty($ep['scheduled_at']));
+      $ep_was_scheduled = ($ep['status'] === 'published'  && !empty($ep['scheduled_at']));
+ 
+      $ep_display_ts = ($ep_is_scheduled || $ep_was_scheduled)
+          ? strtotime($ep['scheduled_at'])
+          : ($ep_created ? strtotime($ep_created) : null);
+    ?>
+    <tr data-post="<?= htmlspecialchars(strtolower(($ep['title'] ?? '') . ' ' . ($ep['status'] ?? ''))) ?>">
+ 
+      <!-- Title -->
+      <td style="font-weight:600;min-width:180px">
+        <div style="display:flex;align-items:center;gap:6px">
+          <span style="color:#d97706;flex-shrink:0">🔒</span>
+          <a href="<?= SITE_URL ?>/post.php?slug=<?= urlencode($ep['slug']) ?>"
+             target="_blank"
+             title="View: <?= htmlspecialchars($ep['title']) ?>"
+             style="color:inherit;text-decoration:none;transition:color .18s;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;"
+             onmouseover="this.style.color='var(--pistachio-dark)';this.style.textDecoration=''"
+             onmouseout="this.style.color='inherit';this.style.textDecoration='none'">
+            <?= htmlspecialchars($ep['title']) ?>
+          </a>
+        </div>
+      </td>
+ 
+      <!-- Status -->
+      <td>
+        <span class="status-badge <?= $ep['status']==='published' ? 'status-active' : 'status-pending' ?>">
+          <?= ucfirst($ep['status']) ?>
+        </span>
+      </td>
+ 
+      <!-- Views -->
+      <td style="font-size:0.85rem;text-align:right"><?= number_format($ep['views']) ?></td>
+ 
+      <!-- Created column ────────────────────────────────────────────────────
+           • status=scheduled + scheduled_at  → orange  "Publishes on"
+           • status=published + scheduled_at  → green   "Published on"
+           • all others                       → grey    created_at
+      ──────────────────────────────────────────────────────────────────────── -->
+      <td style="font-size:0.82rem;white-space:nowrap;color:<?= $ep_is_scheduled ? '#e65100' : ($ep_was_scheduled ? 'var(--pistachio-dark)' : 'var(--ink-muted)') ?>">
+        <?php if ($ep_is_scheduled): ?>
+          <div style="font-size:0.68rem;font-weight:700;color:#e65100;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px">Publishes on</div>
+        <?php elseif ($ep_was_scheduled): ?>
+          <div style="font-size:0.68rem;font-weight:700;color:var(--pistachio-dark);text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px">Published on</div>
+        <?php endif; ?>
+        <?php if ($ep_display_ts): ?>
+          <span style="<?= ($ep_is_scheduled || $ep_was_scheduled) ? 'font-weight:600' : '' ?>">
+            <?= date('M j, Y', $ep_display_ts) ?>
+          </span>
+          <div style="font-size:0.72rem;color:<?= $ep_is_scheduled ? '#e65100' : ($ep_was_scheduled ? 'var(--pistachio-dark)' : 'var(--ink-faint)') ?>">
+            <?= date('h:i A', $ep_display_ts) ?>
+          </div>
+        <?php else: ?>
+          <span style="color:var(--ink-faint)">—</span>
+        <?php endif; ?>
+      </td>
+ 
+      <!-- Updated -->
+      <td style="font-size:0.82rem;white-space:nowrap">
+        <?php if ($was_updated): ?>
+          <span style="color:var(--pistachio-dark);font-weight:600"><?= date('M j, Y', strtotime($ep_updated)) ?></span>
+          <div style="font-size:0.72rem;color:var(--ink-muted)"><?= date('h:i A', strtotime($ep_updated)) ?></div>
+        <?php else: ?>
+          <span style="color:var(--ink-faint)">—</span>
+        <?php endif; ?>
+      </td>
+ 
+      <!-- Edit -->
+      <td>
+        <a href="create-post.php?edit=<?= $ep['id'] ?>" class="action-link" title="Edit post">
+          <i class="fa-solid fa-pen"></i>
+        </a>
+      </td>
+ 
+    </tr>
+    <?php endwhile; ?>
         <?php if (!$ep_count): ?>
         <tr><td colspan="5" style="text-align:center;padding:40px;color:var(--ink-muted)">
           🔒 No exclusive posts yet.<br>
@@ -1517,8 +2134,14 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
         <?php endif; ?>
       </tbody>
     </table>
+    <div id="postNoResults" style="display:none;text-align:center;padding:48px;color:var(--ink-muted)">
+      <div style="font-size:2rem;margin-bottom:8px">🔒</div>
+      <div style="font-weight:600">No posts match your search</div>
+    </div>
   </div>
 </div>
+
+<!-- Live search wiring is included globally at the end of the page -->
 
 <!-- ══ How It Works ═══════════════════════════════════════════════════════ -->
 <?php elseif ($tab === 'howto'): ?>
@@ -1560,5 +2183,42 @@ $as_param = ($viewing_as_name && isAdmin()) ? '&as='.$uid : '';
   </div>
 </div>
 <?php endif; ?>
+
+<script>
+// ── Live Search: Payment History + Exclusive Posts ───────────────────────────
+// NOTE: This must be loaded on ALL tabs; otherwise the search inputs exist but
+// the listeners never attach (e.g. when opening ?tab=history directly).
+(function(){
+  function wire(inputId, tbodyId, attr, countId, noId, singular, plural) {
+    var input = document.getElementById(inputId);
+    var tbody = document.getElementById(tbodyId);
+    var count = document.getElementById(countId);
+    var noRes = document.getElementById(noId);
+    if (!input || !tbody) return;
+
+    input.addEventListener('input', function(){
+      var q = input.value.trim().toLowerCase();
+      var rows = tbody.querySelectorAll('tr[' + attr + ']');
+      var visible = 0;
+      rows.forEach(function(r){
+        var hay = r.getAttribute(attr) || '';
+        var match = !q || hay.indexOf(q) !== -1;
+        r.style.display = match ? '' : 'none';
+        if (match) visible++;
+      });
+      if (q) {
+        if (count) count.textContent = visible + ' ' + (visible === 1 ? singular : plural) + ' found';
+        if (noRes) noRes.style.display = visible === 0 ? 'block' : 'none';
+      } else {
+        if (count) count.textContent = '';
+        if (noRes) noRes.style.display = 'none';
+      }
+    });
+  }
+
+  wire('histSearch','histTableBody','data-hist','histSearchCount','histNoResults','payment','payments');
+  wire('postSearch','postTableBody','data-post','postSearchCount','postNoResults','post','posts');
+})();
+</script>
 
 <?php require_once __DIR__ . '/footer.php'; ?>

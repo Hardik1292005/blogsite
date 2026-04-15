@@ -18,12 +18,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'cance
         $conn->query("UPDATE membership_subscriptions
             SET status='cancelled', expires_at=NOW()
             WHERE author_id=$author_id AND subscriber_id=$uid AND status='active'");
+        require_once __DIR__ . '/includes/notify.php';
+
         $author_name = $conn->query("SELECT name FROM users WHERE id=$author_id")->fetch_assoc()['name'] ?? 'Author';
-        $author_name_esc = $conn->real_escape_string($author_name);
-        $my_name_esc     = $conn->real_escape_string($_SESSION['name'] ?? 'A member');
-        $conn->query("INSERT INTO user_notifications (user_id,type,title,message,is_read,created_at)
-            VALUES ($author_id,'membership_cancelled','Membership Cancelled',
-            '$my_name_esc has cancelled their membership.',0,NOW())");
+        $member_name = $_SESSION['name'] ?? 'A member';
+
+        // Notify the author directly
+        notify(
+            $conn,
+            $author_id,
+            'membership_cancelled',
+            'Membership Cancelled',
+            $member_name . ' has cancelled their membership.',
+            SITE_URL . '/admin/membership_admin.php?tab=members'
+        );
+
+        // Notify admins/editors site-wide (so admin bell shows it)
+        notifyAdmins(
+            $conn,
+            'membership_cancelled',
+            'Membership Cancelled',
+            $member_name . ' cancelled their membership with ' . $author_name,
+            SITE_URL . '/admin/membership_admin.php?tab=members',
+            $author_id // exclude author (already notified directly)
+        );
     }
     header('Location: ' . SITE_URL . '/my-memberships.php?cancelled=1');
     exit;
@@ -51,7 +69,6 @@ $all_subs_q = $conn->query("
 $all_subs_raw = [];
 while ($r = $all_subs_q->fetch_assoc()) $all_subs_raw[] = $r;
 
-// Latest row per author (for main card display)
 $filter  = $_GET['filter'] ?? 'all';
 $allowed = ['all','active','pending','cancelled','expired'];
 if (!in_array($filter, $allowed)) $filter = 'all';
@@ -60,26 +77,22 @@ $latest_per_author = [];
 foreach ($all_subs_raw as $row) {
     $aid = $row['author_id'];
     if (!isset($latest_per_author[$aid])) {
-        $latest_per_author[$aid] = $row; // first = latest (ordered DESC)
+        $latest_per_author[$aid] = $row;
     }
 }
 
-// Apply filter to latest-per-author
 $subs = array_values(array_filter($latest_per_author, function($s) use ($filter) {
     return $filter === 'all' || $s['status'] === $filter;
 }));
 
-// History: all rows except the latest active/pending per author (cancelled/expired history)
 $history_rows = [];
 foreach ($all_subs_raw as $row) {
     $aid = $row['author_id'];
-    // Include as history if it's NOT the current latest row
     if ($row['id'] !== ($latest_per_author[$aid]['id'] ?? null)) {
         $history_rows[] = $row;
     }
 }
 
-// ── Stats (total_spent = ALL paid rows ever, monthly = only active) ───────────
 $total_spent  = array_sum(array_column(
     array_filter($all_subs_raw, fn($s) => in_array($s['status'], ['active','cancelled','expired'])),
     'amount_paid'
@@ -97,7 +110,6 @@ $stats = [
     'monthly_spend' => $monthly_spend,
 ];
 
-// ── Count per status for filter tabs (based on latest-per-author) ─────────────
 $counts = ['all' => count($latest_per_author), 'active' => 0, 'pending' => 0, 'cancelled' => 0, 'expired' => 0];
 foreach ($latest_per_author as $s) {
     if (isset($counts[$s['status']])) $counts[$s['status']]++;
@@ -106,7 +118,6 @@ foreach ($latest_per_author as $s) {
 $page_title = 'My Memberships';
 require_once 'includes/header.php';
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
 function daysLeft(string $expires): int {
     $now = new DateTime();
     $exp = new DateTime($expires);
@@ -121,11 +132,9 @@ function daysProgress(string $started, string $expires): int {
 }
 ?>
 
-<!-- ── Page CSS ───────────────────────────────────────────────────────────── -->
 <style>
 .mem-page { max-width: 900px; margin: 0 auto; padding: 36px 20px 80px; }
 
-/* Hero */
 .mem-hero { background: linear-gradient(135deg, #1e3a1e 0%, #2d5a2d 60%, #3d7a3d 100%);
   border-radius: 24px; padding: 36px 36px 32px; margin-bottom: 32px;
   position: relative; overflow: hidden; }
@@ -145,7 +154,6 @@ function daysProgress(string $started, string $expires): int {
 .mem-stat-val { font-size:1.5rem; font-weight:800; color:#fff; font-family:var(--font-display); line-height:1; margin-bottom:4px; }
 .mem-stat-lbl { font-size:0.72rem; color:rgba(255,255,255,.55); font-weight:600; text-transform:uppercase; letter-spacing:.06em; }
 
-/* Filters */
 .mem-filters { display:flex; gap:8px; margin-bottom:24px; flex-wrap:wrap; }
 .mem-filter { display:inline-flex; align-items:center; gap:7px; padding:8px 18px; border-radius:100px;
   font-size:0.82rem; font-weight:700; cursor:pointer; border:1.5px solid var(--border);
@@ -156,7 +164,6 @@ function daysProgress(string $started, string $expires): int {
 .mem-filter.active .mem-filter-count { background:rgba(255,255,255,.25); }
 .mem-filter:not(.active) .mem-filter-count { background:var(--pistachio-pale); color:var(--pistachio-dark); }
 
-/* Cards */
 .mem-card { background:#fff; border:1.5px solid var(--border); border-radius:22px; margin-bottom:16px;
   overflow:hidden; transition:box-shadow .2s, transform .18s; }
 .mem-card:hover { box-shadow:0 8px 28px rgba(0,0,0,.08); transform:translateY(-1px); }
@@ -164,7 +171,6 @@ function daysProgress(string $started, string $expires): int {
 .mem-card.status-pending { border-color:#fde68a; }
 .mem-card.status-cancelled, .mem-card.status-expired { opacity:.75; }
 
-/* Card top bar by status */
 .mem-card-bar { height:4px; }
 .status-active  .mem-card-bar { background:linear-gradient(90deg,#22c55e,#86efac); }
 .status-pending .mem-card-bar { background:linear-gradient(90deg,#f59e0b,#fcd34d); }
@@ -179,7 +185,6 @@ function daysProgress(string $started, string $expires): int {
 .mem-author-name { font-size:1rem; font-weight:800; color:var(--ink); font-family:var(--font-display); }
 .mem-plan-name   { font-size:0.82rem; color:var(--ink-muted); margin-top:2px; }
 
-/* Status badge */
 .mem-badge { display:inline-flex; align-items:center; gap:5px; padding:4px 12px; border-radius:100px; font-size:0.73rem; font-weight:700; }
 .mem-badge.active    { background:#dcfce7; color:#166534; }
 .mem-badge.pending   { background:#fef3c7; color:#92400e; }
@@ -192,27 +197,65 @@ function daysProgress(string $started, string $expires): int {
 .mem-badge.expired   .mem-badge-dot { background:#f87171; }
 @keyframes pulseDot { 0%,100%{opacity:1} 50%{opacity:.3} }
 
-/* Meta row */
 .mem-meta { display:flex; gap:20px; flex-wrap:wrap; margin-bottom:16px; }
 .mem-meta-item { display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--ink-muted); }
 .mem-meta-item i { width:14px; text-align:center; color:var(--pistachio-dark); opacity:.7; }
+.mem-meta-item.is-alert { color:#dc2626; font-weight:700; }
+.mem-meta-item.is-alert i { color:#dc2626; opacity:1; }
 
-/* Progress bar */
+/* ── Payment Ref Code ── fixed for dark mode ─────────────────────────── */
+.mem-meta-code {
+  font-size:0.78rem;
+  background:#f0f0ec;
+  padding:2px 8px;
+  border-radius:6px;
+  border:1px solid rgba(15,23,42,.09);
+  color:#1a1a2e;
+  font-family: monospace;
+  display:inline-block;
+}
+
+/* ── History table payment ref code ─────────────────────────────────── */
+.mem-history-code {
+  background: #f0f0ec;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid #ddd8d0;
+  color: #1a1a2e;
+  font-size: 0.78rem;
+  font-family: monospace;
+  display: inline-block;
+  letter-spacing: 0.01em;
+}
+
 .mem-progress-wrap { margin-bottom:18px; }
 .mem-progress-label { display:flex; justify-content:space-between; font-size:0.74rem; color:var(--ink-muted); margin-bottom:6px; }
+.mem-progress-alert { color:#dc2626; font-weight:700; }
 .mem-progress-track { background:#f3f4f6; border-radius:100px; height:7px; overflow:hidden; }
 .mem-progress-bar   { height:100%; border-radius:100px; background:linear-gradient(90deg,var(--pistachio),var(--pistachio-dark)); transition:width .6s ease; }
 .mem-progress-bar.danger { background:linear-gradient(90deg,#fca5a5,#ef4444); }
 
-/* Benefits */
+.mem-note { border-radius:14px; padding:12px 15px; margin-bottom:16px; display:flex; align-items:flex-start; gap:10px; }
+.mem-note-icon { font-size:0.9rem; margin-top:2px; flex-shrink:0; }
+.mem-note-title { font-size:0.82rem; font-weight:700; margin-bottom:2px; }
+.mem-note-desc { font-size:0.78rem; line-height:1.55; }
+.mem-note.pending { background:#fffbeb; border:1px solid #fde68a; }
+.mem-note.pending .mem-note-icon { color:#d97706; }
+.mem-note.pending .mem-note-title { color:#92400e; }
+.mem-note.pending .mem-note-desc { color:#b45309; }
+.mem-note.ended { background:#f8fafc; border:1px solid #e5e7eb; color:var(--ink-muted); }
+.mem-note.ended .mem-note-icon { color:#9ca3af; }
+.mem-note.ended.is-expired .mem-note-icon { color:#f87171; }
+
 .mem-benefits { display:flex; flex-wrap:wrap; gap:7px; margin-bottom:18px; }
 .mem-benefit-tag { display:inline-flex; align-items:center; gap:5px; padding:4px 11px;
   background:var(--pistachio-pale); border:1px solid var(--pistachio-light); border-radius:100px;
   font-size:0.76rem; color:var(--pistachio-dark); font-weight:600; }
+.mem-benefit-tag.mem-benefit-tag-more { background:var(--cream); color:var(--ink-muted); border-color:var(--border); }
 
-/* Footer actions */
 .mem-card-footer { display:flex; align-items:center; justify-content:space-between; gap:12px;
-  padding:14px 24px 18px; flex-wrap:wrap; }
+  padding:14px 24px 18px; flex-wrap:wrap; border-top:1px solid #f3f4f6;
+  background:linear-gradient(180deg,rgba(249,250,251,.75),rgba(255,255,255,0)); }
 .mem-action-group { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .btn-view-author { display:inline-flex; align-items:center; gap:6px; padding:9px 18px;
   border-radius:12px; background:linear-gradient(135deg,var(--pistachio-dark),var(--pistachio));
@@ -226,13 +269,12 @@ function daysProgress(string $started, string $expires): int {
   border-radius:12px; background:var(--cream); border:1.5px solid var(--border);
   color:var(--pistachio-dark); font-size:0.82rem; font-weight:700; text-decoration:none; transition:all .18s; }
 .btn-rejoin:hover { border-color:var(--pistachio); background:var(--pistachio-pale); }
+.mem-footer-status { font-size:0.75rem; color:var(--ink-faint); }
 
-/* Exclusive posts count badge */
 .mem-excl-badge { display:inline-flex; align-items:center; gap:5px; padding:4px 11px;
   border-radius:100px; background:linear-gradient(135deg,#fef3c7,#fde68a); color:#92400e;
   font-size:0.74rem; font-weight:700; }
 
-/* Empty state */
 .mem-empty { text-align:center; padding:72px 24px; }
 .mem-empty-icon { font-size:3.5rem; margin-bottom:16px; display:block; }
 .mem-empty-title { font-family:var(--font-display); font-size:1.4rem; font-weight:800; color:var(--ink); margin-bottom:8px; }
@@ -264,8 +306,98 @@ function daysProgress(string $started, string $expires): int {
 .btn-confirm-cancel { flex:1; padding:11px; border-radius:12px; border:none; background:linear-gradient(135deg,#dc2626,#b91c1c); color:#fff; font-size:0.85rem; font-weight:700; cursor:pointer; font-family:inherit; box-shadow:0 3px 10px rgba(220,38,38,.25); transition:all .15s; }
 .btn-confirm-cancel:hover { transform:translateY(-1px); }
 
-/* Success flash */
 .mem-flash { display:flex; align-items:center; gap:10px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:14px; padding:13px 18px; margin-bottom:20px; font-size:0.88rem; color:#166534; font-weight:600; }
+
+.mem-history { background:var(--white); border-radius:var(--radius-md); border:1px solid var(--border); overflow:hidden; box-shadow:0 12px 30px rgba(0,0,0,.06); }
+.mem-history-head { padding:20px 24px; border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.mem-history-title { font-size:1rem; font-weight:700; margin:0; color:var(--ink); display:flex; align-items:center; gap:8px; }
+.mem-history-title i { color:var(--pistachio-dark); }
+.mem-history-sub { font-size:0.8rem; color:var(--ink-muted); margin:3px 0 0; }
+.mem-history-count { background:var(--cream); border:1px solid var(--border); border-radius:100px; padding:3px 12px; font-size:0.78rem; font-weight:600; color:var(--ink-muted); white-space:nowrap; }
+.mem-history-table-wrap { overflow-x:auto; }
+.mem-history-table { width:100%; border-collapse:collapse; }
+.mem-history-table thead tr { background:var(--cream); font-size:0.75rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-muted); }
+.mem-history-table th { padding:10px 16px; text-align:left; }
+.mem-history-table td { padding:12px 16px; }
+.mem-history-table th:first-child,
+.mem-history-table td:first-child { padding-left:20px; }
+.mem-history-row { border-top:1px solid var(--border); transition:background .18s; }
+.mem-history-row:hover { background:rgba(106,145,88,.05); }
+.mem-history-creator { font-weight:600; font-size:0.88rem; color:var(--ink); }
+.mem-history-plan { font-size:0.75rem; color:var(--ink-muted); }
+.mem-history-amount { font-weight:700; color:var(--ink-muted); }
+.mem-history-amount.is-paid { color:var(--pistachio-dark); }
+.mem-history-status { display:inline-flex; align-items:center; padding:3px 10px; border-radius:100px; font-size:0.75rem; font-weight:700; border:1px solid transparent; }
+.mem-history-status.status-active { background:#dcfce7; color:#166534; border-color:#bbf7d0; }
+.mem-history-status.status-cancelled { background:#fef3c7; color:#b45309; border-color:#fcd34d; }
+.mem-history-status.status-expired { background:#f1f5f9; color:#64748b; border-color:#cbd5e1; }
+.mem-history-status.status-pending { background:#fef9c3; color:#ca8a04; border-color:#fde68a; }
+.mem-history-date { font-size:0.82rem; color:var(--ink-muted); white-space:nowrap; }
+
+/* ════════════════════════════════════════════════
+   DARK MODE
+════════════════════════════════════════════════ */
+[data-theme="dark"] .mem-page { color:var(--ink); }
+[data-theme="dark"] .mem-filter { background:#151922; border-color:#2a313c; color:#c3cad3; }
+[data-theme="dark"] .mem-filter:hover { background:#1b2a1a; border-color:#426144; color:#d8edca; }
+[data-theme="dark"] .mem-filter:not(.active) .mem-filter-count { background:#0f1117; color:#cde6bd; }
+[data-theme="dark"] .mem-card { background:linear-gradient(180deg,#181c26 0%,#151922 100%); border-color:#2a313c; box-shadow:0 18px 40px rgba(0,0,0,.22); }
+[data-theme="dark"] .mem-card.status-active { border-color:#285437; }
+[data-theme="dark"] .mem-card.status-pending { border-color:#6b561f; }
+[data-theme="dark"] .mem-card.status-cancelled,
+[data-theme="dark"] .mem-card.status-expired { opacity:1; border-color:#303641; }
+[data-theme="dark"] .mem-card:hover { box-shadow:0 22px 50px rgba(0,0,0,.3); }
+[data-theme="dark"] .mem-author-avatar { border-color:#303744; }
+[data-theme="dark"] .mem-plan-name { color:#c3c9d3; }
+[data-theme="dark"] .mem-badge.cancelled { background:#1c2129; color:#cfd6de; }
+[data-theme="dark"] .mem-badge.expired { background:rgba(220,38,38,.12); color:#fda4af; }
+[data-theme="dark"] .mem-meta-item { color:#bcc4cf; }
+[data-theme="dark"] .mem-meta-item i { color:#8fbc74; opacity:1; }
+
+/* ── Payment Ref code dark mode ─────────────────────────── */
+[data-theme="dark"] .mem-meta-code {
+  background: #0f1117;
+  border-color: #2d3440;
+  color: #e2e8f0;
+}
+
+/* ── History table payment ref code dark mode ───────────── */
+[data-theme="dark"] .mem-history-code {
+  background: #0f1117;
+  border-color: #2a313c;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .mem-progress-label { color:#a9b1bc; }
+[data-theme="dark"] .mem-progress-track { background:#0f1117; border:1px solid #252b35; }
+[data-theme="dark"] .mem-note.pending { background:rgba(245,158,11,.12); border-color:rgba(245,158,11,.28); }
+[data-theme="dark"] .mem-note.pending .mem-note-title { color:#f7c86b; }
+[data-theme="dark"] .mem-note.pending .mem-note-desc { color:#efc57b; }
+[data-theme="dark"] .mem-note.ended { background:#12161d; border-color:#2a313c; color:#b6bfca; }
+[data-theme="dark"] .mem-benefit-tag { background:rgba(143,188,116,.12); border-color:rgba(143,188,116,.28); color:#d6eac8; }
+[data-theme="dark"] .mem-benefit-tag.mem-benefit-tag-more { background:#12161d; border-color:#2a313c; color:#b3bcc6; }
+[data-theme="dark"] .mem-card-footer { border-top-color:#252b35; background:linear-gradient(180deg,rgba(255,255,255,.02),rgba(15,17,23,.22)); }
+[data-theme="dark"] .btn-cancel-mem { background:#12161d; border-color:#313844; color:#d0d5db; }
+[data-theme="dark"] .btn-cancel-mem:hover { background:#2a1518; border-color:#7f1d1d; color:#fca5a5; }
+[data-theme="dark"] .btn-rejoin { background:#12161d; border-color:#303744; color:#c8e8b5; }
+[data-theme="dark"] .btn-rejoin:hover { background:#1b2a1a; border-color:#3d6a3f; color:#e1f4d6; }
+[data-theme="dark"] .mem-footer-status { color:#98a4b2; }
+[data-theme="dark"] .mem-excl-badge { background:linear-gradient(135deg,rgba(251,191,36,.16),rgba(245,158,11,.24)); color:#f7cf6b; border:1px solid rgba(251,191,36,.2); }
+[data-theme="dark"] .mem-modal { background:#181c26; border:1px solid #2a313c; box-shadow:0 24px 60px rgba(0,0,0,.45); }
+[data-theme="dark"] .mem-modal-loss { background:#10141b; border-color:#2a313c; }
+[data-theme="dark"] .mem-modal-loss-item { color:#d0d5dd; border-bottom-color:#252b35; }
+[data-theme="dark"] .mem-modal-footer { background:#181c26; border-top-color:#252b35; }
+[data-theme="dark"] .btn-keep { background:#12161d; border-color:#313844; color:#d1d7df; }
+[data-theme="dark"] .btn-keep:hover { background:#1a1f28; }
+[data-theme="dark"] .mem-flash { background:rgba(34,197,94,.12); border-color:rgba(34,197,94,.22); color:#98e1ae; }
+[data-theme="dark"] .mem-history { background:linear-gradient(180deg,#181c26 0%,#151922 100%); border-color:#2a313c; box-shadow:0 18px 40px rgba(0,0,0,.24); }
+[data-theme="dark"] .mem-history-count { background:#0f1117; border-color:#2a313c; color:#b6bfca; }
+[data-theme="dark"] .mem-history-table thead tr { background:#10141b; color:#a8b1bc; }
+[data-theme="dark"] .mem-history-row:hover { background:rgba(143,188,116,.06); }
+[data-theme="dark"] .mem-history-status.status-active { background:rgba(34,197,94,.14); color:#9ee3b1; border-color:rgba(34,197,94,.26); }
+[data-theme="dark"] .mem-history-status.status-cancelled { background:rgba(245,158,11,.14); color:#f7c86b; border-color:rgba(245,158,11,.26); }
+[data-theme="dark"] .mem-history-status.status-expired { background:rgba(148,163,184,.14); color:#cbd5e1; border-color:rgba(148,163,184,.22); }
+[data-theme="dark"] .mem-history-status.status-pending { background:rgba(250,204,21,.14); color:#fde68a; border-color:rgba(250,204,21,.24); }
 
 @media(max-width:600px) {
   .mem-stats { grid-template-columns:repeat(2,1fr); }
@@ -273,6 +405,8 @@ function daysProgress(string $started, string $expires): int {
   .mem-card-body { padding:16px 18px; }
   .mem-card-footer { padding:12px 18px 16px; }
   .mem-meta { gap:12px; }
+  .mem-history-head { padding:18px; align-items:flex-start; flex-direction:column; }
+  .mem-history-count { align-self:flex-start; }
 }
 </style>
 
@@ -294,22 +428,10 @@ function daysProgress(string $started, string $expires): int {
       </a>
     </div>
     <div class="mem-stats">
-      <div class="mem-stat">
-        <div class="mem-stat-val"><?= $counts['active'] ?></div>
-        <div class="mem-stat-lbl">Active</div>
-      </div>
-      <div class="mem-stat">
-        <div class="mem-stat-val"><?= $counts['all'] ?></div>
-        <div class="mem-stat-lbl">Total Joined</div>
-      </div>
-      <div class="mem-stat">
-        <div class="mem-stat-val">₹<?= number_format((float)($stats['monthly_spend'] ?? 0), 0) ?></div>
-        <div class="mem-stat-lbl">Monthly</div>
-      </div>
-      <div class="mem-stat">
-        <div class="mem-stat-val">₹<?= number_format((float)($stats['total_spent'] ?? 0), 0) ?></div>
-        <div class="mem-stat-lbl">Total Spent</div>
-      </div>
+      <div class="mem-stat"><div class="mem-stat-val"><?= $counts['active'] ?></div><div class="mem-stat-lbl">Active</div></div>
+      <div class="mem-stat"><div class="mem-stat-val"><?= $counts['all'] ?></div><div class="mem-stat-lbl">Total Joined</div></div>
+      <div class="mem-stat"><div class="mem-stat-val">₹<?= number_format((float)($stats['monthly_spend'] ?? 0), 0) ?></div><div class="mem-stat-lbl">Monthly</div></div>
+      <div class="mem-stat"><div class="mem-stat-val">₹<?= number_format((float)($stats['total_spent'] ?? 0), 0) ?></div><div class="mem-stat-lbl">Total Spent</div></div>
     </div>
   </div>
 
@@ -370,7 +492,6 @@ function daysProgress(string $started, string $expires): int {
     <div class="mem-card-bar"></div>
     <div class="mem-card-body">
 
-      <!-- Header: avatar + info + badge -->
       <div class="mem-card-header">
         <?php if ($sub['author_avatar']): ?>
         <img src="<?= SITE_URL ?>/uploads/<?= htmlspecialchars($sub['author_avatar']) ?>" class="mem-author-avatar" alt="">
@@ -395,7 +516,7 @@ function daysProgress(string $started, string $expires): int {
         </div>
       </div>
 
-      <!-- Meta info row -->
+      <!-- Meta info row — payment ref uses .mem-meta-code for dark mode -->
       <div class="mem-meta">
         <div class="mem-meta-item">
           <i class="fa-solid fa-indian-rupee-sign"></i>
@@ -410,7 +531,8 @@ function daysProgress(string $started, string $expires): int {
         <?php if ($sub['payment_ref']): ?>
         <div class="mem-meta-item">
           <i class="fa-solid fa-receipt"></i>
-          <code style="font-size:0.78rem;background:var(--cream);padding:1px 6px;border-radius:5px"><?= htmlspecialchars(substr($sub['payment_ref'], 0, 20)) ?></code>
+          <!-- .mem-meta-code applies correct bg/color in both light and dark mode -->
+          <code class="mem-meta-code"><?= htmlspecialchars(substr($sub['payment_ref'], 0, 20)) ?></code>
         </div>
         <?php endif; ?>
         <div class="mem-meta-item">
@@ -425,7 +547,6 @@ function daysProgress(string $started, string $expires): int {
         <?php endif; ?>
       </div>
 
-      <!-- Progress bar (active only) -->
       <?php if ($status === 'active' && $sub['started_at'] && $sub['expires_at']): ?>
       <div class="mem-progress-wrap">
         <div class="mem-progress-label">
@@ -438,7 +559,6 @@ function daysProgress(string $started, string $expires): int {
       </div>
       <?php endif; ?>
 
-      <!-- Pending: submitted info -->
       <?php if ($status === 'pending'): ?>
       <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:12px 15px;margin-bottom:16px;display:flex;align-items:flex-start;gap:9px">
         <i class="fa-solid fa-clock" style="color:#d97706;font-size:0.85rem;margin-top:2px;flex-shrink:0"></i>
@@ -449,7 +569,6 @@ function daysProgress(string $started, string $expires): int {
       </div>
       <?php endif; ?>
 
-      <!-- Cancelled/Expired note -->
       <?php if ($status === 'cancelled' || $status === 'expired'): ?>
       <div style="background:#f9fafb;border:1px solid #f3f4f6;border-radius:12px;padding:11px 14px;margin-bottom:16px;font-size:0.82rem;color:var(--ink-muted)">
         <?php if ($status === 'cancelled'): ?>
@@ -461,7 +580,6 @@ function daysProgress(string $started, string $expires): int {
       </div>
       <?php endif; ?>
 
-      <!-- Benefits -->
       <?php if (!empty($benefits)): ?>
       <div class="mem-benefits">
         <?php foreach (array_slice($benefits, 0, 5) as $benefit): ?>
@@ -479,7 +597,6 @@ function daysProgress(string $started, string $expires): int {
       <?php endif; ?>
     </div>
 
-    <!-- Footer actions -->
     <div class="mem-card-footer">
       <div class="mem-action-group">
         <a href="<?= SITE_URL ?>/author.php?id=<?= $sub['author_id'] ?>" class="btn-view-author">
@@ -504,15 +621,13 @@ function daysProgress(string $started, string $expires): int {
         <?php endif; ?>
       </div>
     </div>
-
   </div>
   <?php endforeach; ?>
   <?php endif; ?>
 
 </div>
 
-<?php // ── Modals rendered OUTSIDE all cards — avoids overflow:hidden clipping ──
-foreach ($subs as $sub):
+<?php foreach ($subs as $sub):
   if ($sub['status'] !== 'active') continue;
   $modal_id  = 'cancelModal_' . $sub['id'];
   $days_left = ($sub['expires_at'] && $sub['started_at']) ? daysLeft($sub['expires_at']) : null;
@@ -548,7 +663,7 @@ foreach ($subs as $sub):
           <strong>No refund</strong> for the remaining period. You can re-join anytime.
         </div>
       </div>
-    </div><!-- /.mem-modal-body -->
+    </div>
     <div class="mem-modal-footer">
       <div class="mem-modal-btns">
         <button type="button" class="btn-keep" onclick="closeCancelModal('<?= $modal_id ?>')">Keep Membership</button>
@@ -564,7 +679,7 @@ foreach ($subs as $sub):
 <?php endforeach; ?>
 
 <script>
-function openCancelModal(id, authorName, planName) {
+function openCancelModal(id) {
   document.getElementById(id).classList.add('open');
   document.body.style.overflow = 'hidden';
 }
@@ -572,30 +687,15 @@ function closeCancelModal(id) {
   document.getElementById(id).classList.remove('open');
   document.body.style.overflow = '';
 }
-// Close on backdrop click
 document.querySelectorAll('.mem-modal-bg').forEach(function(bg) {
   bg.addEventListener('click', function(e) {
-    if (e.target === bg) {
-      bg.classList.remove('open');
-      document.body.style.overflow = '';
-    }
+    if (e.target === bg) { bg.classList.remove('open'); document.body.style.overflow = ''; }
   });
 });
-// Close on Escape
 document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape') {
     document.querySelectorAll('.mem-modal-bg.open').forEach(function(m) {
-      m.classList.remove('open');
-      document.body.style.overflow = '';
-    });
-  }
-});
-// Close on Escape
-document.addEventListener('keydown', function(e) {
-  if (e.key === 'Escape') {
-    document.querySelectorAll('.mem-modal-bg.open').forEach(function(m) {
-      m.classList.remove('open');
-      document.body.style.overflow = '';
+      m.classList.remove('open'); document.body.style.overflow = '';
     });
   }
 });
@@ -634,17 +734,23 @@ document.addEventListener('keydown', function(e) {
               <td style="padding:12px 16px;font-weight:700;color:<?= in_array($hr['status'],['active','cancelled','expired'])?'var(--pistachio-dark)':'var(--ink-muted)' ?>">
                 <?= in_array($hr['status'],['active','cancelled','expired']) ? '₹'.number_format($hr['amount_paid'],0) : '—' ?>
               </td>
-              <td style="padding:12px 16px;font-size:0.78rem">
+              <td style="padding:12px 16px">
                 <?php if ($hr['payment_ref']): ?>
-                <code style="background:#f3f4f6;padding:2px 6px;border-radius:4px"><?= htmlspecialchars(substr($hr['payment_ref'],0,20)) ?></code>
-                <?php else: ?>—<?php endif; ?>
+                <!-- .mem-history-code handles dark mode via CSS — no inline background -->
+                <code class="mem-history-code"><?= htmlspecialchars(substr($hr['payment_ref'],0,20)) ?></code>
+                <?php else: ?><span style="color:var(--ink-muted)">—</span><?php endif; ?>
               </td>
               <td style="padding:12px 16px">
                 <?php
-                $sc = ['active'=>'#dcfce7;color:#16a34a','cancelled'=>'#fef3c7;color:#b45309','expired'=>'#f1f5f9;color:#64748b','pending'=>'#fef9c3;color:#ca8a04'];
-                $sty = $sc[$hr['status']] ?? '#f3f4f6;color:#6b7280';
+                $sc = [
+                  'active'    => 'background:#dcfce7;color:#16a34a',
+                  'cancelled' => 'background:#fef3c7;color:#b45309',
+                  'expired'   => 'background:#f1f5f9;color:#64748b',
+                  'pending'   => 'background:#fef9c3;color:#ca8a04',
+                ];
+                $sty = $sc[$hr['status']] ?? 'background:#f3f4f6;color:#6b7280';
                 ?>
-                <span style="background:<?= explode(';',$sty)[0] ?>;<?= explode(';',$sty)[1] ?>;padding:3px 10px;border-radius:100px;font-size:0.75rem;font-weight:700"><?= ucfirst($hr['status']) ?></span>
+                <span style="<?= $sty ?>;padding:3px 10px;border-radius:100px;font-size:0.75rem;font-weight:700;display:inline-block"><?= ucfirst($hr['status']) ?></span>
               </td>
               <td style="padding:12px 16px;font-size:0.82rem;color:var(--ink-muted)"><?= date('M j, Y', strtotime($hr['created_at'])) ?></td>
               <td style="padding:12px 16px;font-size:0.82rem;color:var(--ink-muted)">
