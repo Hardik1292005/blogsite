@@ -1,15 +1,22 @@
 <?php
-define('DB_HOST', 'localhost');
-define('DB_USER', 'root');
-define('DB_PASS', '');
-define('DB_NAME', 'blogsite');
-define('SITE_URL', 'http://localhost/blogsite');
-define('SITE_PATH', 'C:/xampp/htdocs/blogsite');
+define('DB_HOST', getenv('DB_HOST') ?: 'localhost');
+define('DB_USER', getenv('DB_USERNAME') ?: 'root');
+define('DB_PASS', getenv('DB_PASSWORD') ?: '');
+define('DB_NAME', getenv('DB_NAME') ?: 'blogsite');
+
+define('SITE_URL', getenv('SITE_URL') ?: 'http://localhost/blogsite');
+define('SITE_PATH', dirname(__DIR__));
 define('SITE_NAME', 'BlogSite');
-define('UPLOADS_DIR', __DIR__ . '/../uploads/');
+define('UPLOADS_DIR', dirname(__DIR__) . '/uploads/');
 define('UPLOADS_URL', SITE_URL . '/uploads/');
 
-$conn = new mysqli(DB_HOST, DB_USER, DB_PASS, DB_NAME);
+$conn = new mysqli(
+    DB_HOST,
+    DB_USER,
+    DB_PASS,
+    DB_NAME,
+    (int)(getenv('DB_PORT') ?: 3306)
+);
 if ($conn->connect_error) {
     die(json_encode(['error' => 'Database connection failed: ' . $conn->connect_error]));
 }
